@@ -15,16 +15,23 @@ public enum PixelBuffers {
         ]
     }
 
-    /// A new IOSurface-backed pixel buffer. Traps only on invalid arguments or
-    /// allocation failure.
+    /// A new IOSurface-backed pixel buffer. Traps on invalid arguments or
+    /// allocation failure; production paths use `tryMake`.
     public static func make(width: Int, height: Int, format: OSType) -> CVPixelBuffer {
+        do {
+            return try tryMake(width: width, height: height, format: format)
+        } catch {
+            preconditionFailure("CVPixelBufferCreate \(width)x\(height) failed: \(error)")
+        }
+    }
+
+    /// A new IOSurface-backed pixel buffer; throws `UpscalerError.pixelBuffer` on failure.
+    static func tryMake(width: Int, height: Int, format: OSType) throws -> CVPixelBuffer {
         var pb: CVPixelBuffer?
         let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, format,
                                          attributes(width: width, height: height, format: format) as CFDictionary,
                                          &pb)
-        guard status == kCVReturnSuccess, let pb else {
-            preconditionFailure("CVPixelBufferCreate \(width)x\(height) failed: \(status)")
-        }
+        guard status == kCVReturnSuccess, let pb else { throw UpscalerError.pixelBuffer(status) }
         return pb
     }
 

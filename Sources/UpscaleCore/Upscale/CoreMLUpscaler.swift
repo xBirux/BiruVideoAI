@@ -59,7 +59,7 @@ public final class CoreMLUpscaler: FrameUpscaler, @unchecked Sendable {
             if let fr = fullRes, CVPixelBufferGetWidth(fr) == w * s, CVPixelBufferGetHeight(fr) == h * s {
                 full = fr
             } else {
-                full = PixelBuffers.make(width: w * s, height: h * s, format: kCVPixelFormatType_64RGBAHalf)
+                full = try PixelBuffers.tryMake(width: w * s, height: h * s, format: kCVPixelFormatType_64RGBAHalf)
                 fullRes = full
             }
         }
@@ -196,7 +196,7 @@ final class CoreMLTileRunner: TileRunner, @unchecked Sendable {
     init(model: MLModel) throws {
         self.model = model
         let side = 1024
-        let backing = PixelBuffers.make(width: side, height: 3 * side, format: kCVPixelFormatType_OneComponent16Half)
+        let backing = try PixelBuffers.tryMake(width: side, height: 3 * side, format: kCVPixelFormatType_OneComponent16Half)
         options.outputBackings = ["output": MLMultiArray(pixelBuffer: backing, shape: [1, 3, side, side] as [NSNumber])]
     }
 

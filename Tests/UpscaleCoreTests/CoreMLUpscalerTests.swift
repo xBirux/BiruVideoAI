@@ -114,6 +114,10 @@ private func isRGhA(_ pb: CVPixelBuffer) -> Bool {
         let probe = (x: 5, y: 7)
         let p = (probe.y * w + probe.x) * 4
         bytes[p] = 10; bytes[p + 1] = 200; bytes[p + 2] = 77; bytes[p + 3] = 255  // B G R A
+        // A transparent source pixel must come out opaque with its RGB intact.
+        let clear = (x: 30, y: 20)
+        let q = (clear.y * w + clear.x) * 4
+        bytes[q] = 240; bytes[q + 1] = 3; bytes[q + 2] = 128; bytes[q + 3] = 0
         let upscaler = PassthroughUpscaler()
         #expect(upscaler.factor == 1)
         let out = try upscaler.upscale(makeBGRA(width: w, height: h, bytes: bytes))
@@ -123,6 +127,8 @@ private func isRGhA(_ pb: CVPixelBuffer) -> Bool {
         let rgba = readRGBA(out)
         let expected: [Float] = [77 / 255, 200 / 255, 10 / 255, 1]
         for c in 0..<4 { #expect(abs(rgba[p + c] - expected[c]) <= 1 / 255) }
+        let expectedClear: [Float] = [128 / 255, 3 / 255, 240 / 255, 1]
+        for c in 0..<4 { #expect(abs(rgba[q + c] - expectedClear[c]) <= 1 / 255) }
 
         let back = PixelBuffers.toBGRA8(out)
         #expect(CVPixelBufferGetPixelFormatType(back) == kCVPixelFormatType_32BGRA)
