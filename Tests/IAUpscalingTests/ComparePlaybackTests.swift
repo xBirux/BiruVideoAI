@@ -96,7 +96,9 @@ import Testing
 
         playback.isSuspended = true
         #expect(!playback.isPlaying)
-        #expect(clocksStopped(playback))
+        // `pause()` reaches the items' timebases asynchronously (measured:
+        // 1–7 ms), so wait for it, bounded.
+        #expect(await stopsWithin(.seconds(1), playback))
         playback.togglePlayback()
         await playback.play(from: .zero)
         let loops = playback.loops
@@ -121,6 +123,16 @@ import Testing
             player.timeControlStatus == .paused
                 && (player.currentItem?.timebase.map { CMTimebaseGetRate($0) } ?? 0) == 0
         }
+    }
+
+    /// Polls `clocksStopped` every 5 ms for up to `timeout`.
+    private func stopsWithin(_ timeout: Duration, _ playback: ComparePlayback) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !clocksStopped(playback) {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
     }
 
     @Test func pauseAndResumeRealign() async throws {
