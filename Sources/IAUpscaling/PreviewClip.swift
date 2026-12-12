@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import Synchronization
 import UpscaleCore
 
 /// Where the preview clip is in its life.
@@ -53,17 +54,68 @@ enum PreviewWindow {
     }
 }
 
+/// One progress report of a preview render: wall-clock seconds since the
+/// render started and the fraction of the window written.
+struct RenderSample: Equatable, Sendable {
+    let elapsed: Double
+    let fraction: Double
+}
+
+/// Collects a render's progress reports from the pipeline's thread.
+final class RenderSampleLog: Sendable {
+    private let samples = Mutex<[RenderSample]>([])
+
+    func append(_ sample: RenderSample) {
+        samples.withLock { $0.append(sample) }
+    }
+
+    var all: [RenderSample] { samples.withLock { $0 } }
+}
+
 /// Export speed measured by a preview render.
 struct PreviewSpeed: Equatable {
     /// Source frames processed per wall-clock second.
     let sourceFramesPerSecond: Double
 
-    /// `nil` when nothing was measured (empty window or no time elapsed).
-    init?(window: CMTimeRange, fps: Double, wallTime: Duration) {
-        let seconds = Double(wallTime.components.seconds) + Double(wallTime.components.attoseconds) * 1e-18
+    /// Reports below this fraction of the window are warm-up (first Core ML
+    /// predictions, the interpolator's first pair) and are not used.
+    static let warmUpFraction = 0.1
+    /// The steady-state slope needs reports spanning at least this much of the
+    /// window and this much wall time; otherwise the whole wall time is used.
+    static let minimumSpan = 0.25
+    static let minimumSeconds = 0.3
+
+    /// The steady-state rate: the slope between the first report after warm-up
+    /// and the last report before the end. That leaves out the fixed costs a
+    /// longer export pays only once (model load, reader and writer setup, the
+    /// final flush and `finishWriting`), which would bias the estimate up.
+    /// Falls back to `window frames / wallTime` when the reports are too few
+    /// or too close together (very short or very fast renders). `nil` when
+    /// nothing was measured (empty window or no time elapsed).
+    init?(window: CMTimeRange, fps: Double, wallTime: Duration, samples: [RenderSample] = []) {
         let frames = window.duration.seconds * fps
-        guard frames.isFinite, frames > 0, seconds > 0 else { return nil }
+        guard frames.isFinite, frames > 0 else { return nil }
+        if let rate = Self.steadyFractionPerSecond(samples) {
+            sourceFramesPerSecond = frames * rate
+            return
+        }
+        let seconds = Double(wallTime.components.seconds) + Double(wallTime.components.attoseconds) * 1e-18
+        guard seconds > 0 else { return nil }
         sourceFramesPerSecond = frames / seconds
+    }
+
+    /// Fraction of the window written per second between warm-up and the end;
+    /// `nil` when the reports do not cover enough of the render.
+    static func steadyFractionPerSecond(_ samples: [RenderSample]) -> Double? {
+        // The fraction-1 report comes after `finishWriting`: not steady state.
+        let reports = samples.filter { $0.fraction < 1 && $0.elapsed.isFinite && $0.fraction.isFinite }
+            .sorted { $0.elapsed < $1.elapsed }
+        guard let last = reports.last,
+              let first = reports.first(where: { $0.fraction >= warmUpFraction }) ?? reports.first
+        else { return nil }
+        let span = last.fraction - first.fraction, seconds = last.elapsed - first.elapsed
+        guard span >= minimumSpan, seconds >= minimumSeconds else { return nil }
+        return span / seconds
     }
 
     /// `remaining ≈ source frames of the whole video / measured source fps`.

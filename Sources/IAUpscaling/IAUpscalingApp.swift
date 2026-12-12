@@ -24,14 +24,21 @@ struct IAUpscalingApp: App {
     var body: some Scene {
         Window("IAUpscaling", id: "main") {
             ContentView(model: appDelegate.model)
+                .uiDemoEnvironment(UIDemo.current)
         }
+        // Video-first: the stage runs under the (hidden) title bar.
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 1100, height: 820)
+        .defaultSize(width: 1240, height: 800)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Abrir…") { appDelegate.model.chooseAndOpen() }
                     .keyboardShortcut("o")
                     .disabled(appDelegate.model.isExporting)
+                Button("Vista previa (20 s)") { appDelegate.model.renderPreview() }
+                    .keyboardShortcut("r")
+                    .disabled(!appDelegate.model.canRenderPreview)
                 Button("Exportar…") { appDelegate.model.chooseDestinationAndExport() }
                     .keyboardShortcut("e")
                     .disabled(!appDelegate.model.canExport)
@@ -44,16 +51,20 @@ struct IAUpscalingApp: App {
 /// exists still reach it.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    let model = AppModel()
+    let model = UIDemo.current?.makeModel() ?? AppModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let demo = UIDemo.current {
+            Task { await demo.run(model) }
+            return
+        }
         if Notifier.isAvailable { UNUserNotificationCenter.current().delegate = self }
         // Leftovers of a previous run that did not quit cleanly.
         model.previewFiles.clear()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
+        guard UIDemo.current == nil, let url = urls.first else { return }
         Task { await model.open(url) }
     }
 

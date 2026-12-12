@@ -1,23 +1,42 @@
 import SwiftUI
 import UpscaleCore
 
-/// One window, top to bottom: file, before/after preview, settings, export.
+/// Shared measurements of the window's layout.
+enum Layout {
+    /// Gap between panels and from the window edges.
+    static let gap: CGFloat = 14
+    static let panelRadius: CGFloat = 22
+    static let cardRadius: CGFloat = 20
+    static let pictureRadius: CGFloat = 14
+    static let inspectorWidth: CGFloat = 320
+    /// Room for the traffic lights above the panels (the title bar is hidden).
+    static let titleBarHeight: CGFloat = 30
+}
+
+/// The window: a dark, video-first stage with floating Liquid Glass panels.
+/// Without a video, one large glass drop card. The whole window accepts drops.
 struct ContentView: View {
     @Bindable var model: AppModel
+    /// Fixed curtain position for `--ui-demo` captures.
+    var initialSplit: CGFloat = 0.5
     @State private var isDropTargeted = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            DropZoneView(model: model, isTargeted: isDropTargeted)
-            Divider()
-            PreviewSection(model: model)
-            Divider()
-            SettingsPanel(model: model)
-                .disabled(model.isExporting)
-            Divider()
-            ExportBar(model: model)
+        ZStack {
+            StageBackdrop(frame: model.input == nil ? nil : model.stageFrame)
+                .ignoresSafeArea()
+            if model.input == nil {
+                EmptyStateView(model: model, isTargeted: isDropTargeted)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else {
+                editor
+                    .transition(.opacity)
+                if isDropTargeted { DropOverlay() }
+            }
         }
-        .frame(minWidth: 900, maxWidth: .infinity, minHeight: 700, maxHeight: .infinity)
+        .animation(.smooth(duration: 0.3), value: model.input == nil)
+        .animation(.smooth(duration: 0.2), value: isDropTargeted)
+        .frame(minWidth: 1000, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.isExporting, let url = urls.first(where: \.isFileURL) else { return false }
             Task { await model.open(url) }
@@ -26,91 +45,45 @@ struct ContentView: View {
             isDropTargeted = targeted && !model.isExporting
         }
     }
+
+    /// Info bar on top; stage and timeline on the left; inspector and export
+    /// on the right.
+    private var editor: some View {
+        VStack(spacing: Layout.gap) {
+            InfoBar(model: model)
+            HStack(alignment: .top, spacing: Layout.gap) {
+                VStack(spacing: Layout.gap) {
+                    StageView(model: model, initialSplit: initialSplit)
+                    TimelineBar(model: model)
+                }
+                VStack(spacing: Layout.gap) {
+                    InspectorPanel(model: model)
+                    ExportPill(model: model)
+                }
+                .frame(width: Layout.inspectorWidth)
+            }
+        }
+        .padding(.horizontal, Layout.gap)
+        .padding(.bottom, Layout.gap)
+        .padding(.top, Layout.titleBarHeight)
+        .ignoresSafeArea(edges: .top)
+    }
 }
 
-/// Minimal stage (Task 3 replaces the layout): the original frame at the
-/// window start, the render progress, or the comparison player; below it the
-/// window slider and "Vista previa (20 s)" / "Cancelar".
-private struct PreviewSection: View {
-    @Bindable var model: AppModel
-
+/// Shown over the editor while a file is dragged over the window.
+private struct DropOverlay: View {
     var body: some View {
-        VStack(spacing: 0) {
-            stage
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .frame(minHeight: 240)
-                .background(.black)
-                .clipped()
-            Divider()
-            timeline
+        ZStack {
+            RoundedRectangle(cornerRadius: Layout.panelRadius)
+                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
+                .padding(8)
+            Label("Suelta para abrir este vídeo", systemImage: "arrow.down.circle.fill")
+                .font(.title2.weight(.semibold))
+                .padding(.horizontal, 26)
+                .padding(.vertical, 16)
+                .glassEffect(.regular.tint(.accentColor.opacity(0.35)), in: Capsule())
         }
-    }
-
-    @ViewBuilder private var stage: some View {
-        if let input = model.input, case let .ready(clipURL, range) = model.previewState {
-            ComparePlayerView(source: input.url, sourceRange: range, processed: clipURL)
-        } else {
-            ZStack {
-                if let frame = model.stageFrame {
-                    Image(decorative: frame, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    Text(model.input == nil ? "Abre un vídeo para ver la vista previa" : "Cargando fotograma…")
-                        .font(.title3)
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-                if case let .rendering(fraction) = model.previewState {
-                    ProgressView(value: fraction) {
-                        Text("Procesando vista previa…")
-                    }
-                    .frame(width: 260)
-                    .padding(14)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityLabel("Progreso de la vista previa")
-                }
-            }
-        }
-    }
-
-    private var timeline: some View {
-        let total = max(model.input?.duration.seconds ?? 0, 0)
-        let latest = max(total - model.previewDuration, 0)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                Slider(value: $model.previewStart, in: 0...max(latest, 0.01))
-                    .disabled(model.input == nil || model.isExporting || latest == 0)
-                    .accessibilityLabel("Inicio de la vista previa")
-                Text("\(DisplayFormat.timecode(model.previewStart)) – "
-                     + DisplayFormat.timecode(model.previewStart + model.previewDuration))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                if model.previewState.isRendering {
-                    Button("Cancelar") { model.cancelPreview() }
-                        .accessibilityLabel("Cancelar la vista previa")
-                } else {
-                    Button("Vista previa (20 s)") { model.renderPreview() }
-                        .disabled(!model.canRenderPreview)
-                        .accessibilityLabel("Generar vista previa de 20 segundos")
-                }
-            }
-            if case let .failed(message) = model.previewState {
-                Label(message, systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
-                    .font(.callout)
-            } else if let error = model.stageError {
-                Label(error, systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
-                    .font(.callout)
-            } else if let estimate = model.estimatedExportDuration {
-                Label("Exportación estimada: ≈ \(DisplayFormat.clock(Double(estimate.components.seconds)))", systemImage: "clock")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

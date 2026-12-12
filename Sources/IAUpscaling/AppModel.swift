@@ -88,8 +88,12 @@ final class AppModel {
     /// Window length (20 s; `--selftest-preview --seconds` changes it).
     @ObservationIgnored var previewLength = PreviewWindow.defaultLength
     @ObservationIgnored let previewFiles: PreviewFiles
-    /// Tests only: replaces the real upscaler in preview renders.
+    /// Tests and `--ui-demo` only: replace the real upscaler in preview
+    /// renders and in exports.
     @ObservationIgnored private let previewUpscaler: (any FrameUpscaler)?
+    @ObservationIgnored private let exportUpscaler: (any FrameUpscaler)?
+    /// Off under `--ui-demo`, so captures never pop a system banner.
+    @ObservationIgnored var postsNotifications = true
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var previewID: UUID?
     /// The clip of the current render or ready preview (deleted with it).
@@ -98,9 +102,11 @@ final class AppModel {
     @ObservationIgnored private var pendingPreviews: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var stageTask: Task<Void, Never>?
 
-    init(previewFiles: PreviewFiles = .standard, previewUpscaler: (any FrameUpscaler)? = nil) {
+    init(previewFiles: PreviewFiles = .standard, previewUpscaler: (any FrameUpscaler)? = nil,
+         exportUpscaler: (any FrameUpscaler)? = nil) {
         self.previewFiles = previewFiles
         self.previewUpscaler = previewUpscaler
+        self.exportUpscaler = exportUpscaler
     }
 
     private var inputSeconds: Double { max(input?.duration.seconds ?? 0, 0) }
@@ -206,8 +212,13 @@ final class AppModel {
         let task = Task {
             let clock = ContinuousClock()
             let started = clock.now
+            let samples = RenderSampleLog()
             do {
                 _ = try await pipeline.run { [weak self] p in
+                    let elapsed = clock.now - started
+                    samples.append(RenderSample(elapsed: Double(elapsed.components.seconds)
+                                                    + Double(elapsed.components.attoseconds) * 1e-18,
+                                                fraction: p.fraction))
                     Task { @MainActor in
                         guard let self, self.previewID == id, self.previewState.isRendering else { return }
                         self.previewState = .rendering(fraction: min(max(p.fraction, 0), 1))
@@ -220,7 +231,7 @@ final class AppModel {
                     return
                 }
                 previewState = .ready(clipURL: clipURL, range: range)
-                measuredSpeed = PreviewSpeed(window: range, fps: input.fps, wallTime: wallTime)
+                measuredSpeed = PreviewSpeed(window: range, fps: input.fps, wallTime: wallTime, samples: samples.all)
             } catch {
                 // The pipeline already deleted its `.partial`; make sure of it.
                 files.remove(pipeline.temporaryURL)
@@ -314,9 +325,12 @@ final class AppModel {
         exportActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Exportando vídeo")
 
-        Task { await Notifier.requestAuthorization() }
+        let notifies = postsNotifications
+        if notifies { Task { await Notifier.requestAuthorization() } }
+        let upscaler = exportUpscaler
         exportTask = Task {
-            let pipeline = VideoPipeline(input: input, settings: settings, destination: destination)
+            let pipeline = VideoPipeline(input: input, settings: settings, destination: destination,
+                                         upscaler: upscaler)
             do {
                 let url = try await pipeline.run { [weak self] p in
                     Task { @MainActor in
@@ -327,7 +341,7 @@ final class AppModel {
                 finishExport()
                 exportedURL = url
                 exportWarnings = await pipeline.warnings
-                await Notifier.postExportFinished(url)
+                if notifies { await Notifier.postExportFinished(url) }
             } catch is CancellationError {
                 finishExport()
             } catch {
@@ -339,6 +353,14 @@ final class AppModel {
 
     func cancel() {
         exportTask?.cancel()
+    }
+
+    /// Hides the last export's result (success with its warnings, or error).
+    func dismissExportResult() {
+        guard !isExporting else { return }
+        exportedURL = nil
+        exportWarnings = []
+        exportError = nil
     }
 
     /// Waits until the running export (if any) has stopped.

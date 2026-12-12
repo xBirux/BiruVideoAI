@@ -56,6 +56,33 @@ import Testing
         #expect(worst < 1.0 / 30)
     }
 
+    /// `isPlaying` turns on only when both players actually start.
+    @Test func aStartThatCannotHappenLeavesItPaused() async throws {
+        let source = try await TestClip.make(fps: 24, seconds: 2)
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID()).mp4")
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 48, timescale: 24))
+        let playback = ComparePlayback(source: source, sourceRange: range, processed: missing)
+        defer { playback.stop() }
+        await playback.play(from: .zero)
+        #expect(!playback.isPlaying)
+        #expect(playback.original.rate == 0 && playback.processed.rate == 0)
+        await playback.start()
+        #expect(playback.failure != nil)
+        #expect(!playback.isPlaying)
+    }
+
+    @Test func isPlayingTurnsOnOnlyOnceStarted() async throws {
+        let source = try await TestClip.make(fps: 24, seconds: 4)
+        let processed = try await TestClip.make(fps: 24, seconds: 2)
+        let range = CMTimeRange(start: CMTime(value: 24, timescale: 24), duration: CMTime(value: 48, timescale: 24))
+        let playback = ComparePlayback(source: source, sourceRange: range, processed: processed)
+        defer { playback.stop() }
+        #expect(!playback.isPlaying)
+        await playback.start()
+        #expect(playback.isPlaying)
+        #expect(playback.original.rate == 1 && playback.processed.rate == 1)
+    }
+
     @Test func pauseAndResumeRealign() async throws {
         let source = try await TestClip.make(fps: 24, seconds: 4)
         let processed = try await TestClip.make(fps: 24, seconds: 2)

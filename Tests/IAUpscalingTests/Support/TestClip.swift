@@ -88,14 +88,42 @@ enum TestClip {
     }
 }
 
+/// `SlowX2Upscaler` whose first frame takes `first` (a model load), the
+/// others `rest`.
+final class SlowStartX2Upscaler: FrameUpscaler, @unchecked Sendable {
+    let factor = 2
+    private let first: Duration
+    private let rest: SlowX2Upscaler
+    private let lock = NSLock()
+    private var started = false
+
+    init(first: Duration, rest: Duration) {
+        self.first = first
+        self.rest = SlowX2Upscaler(delay: rest)
+    }
+
+    func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
+        let isFirst = lock.withLock { () -> Bool in
+            defer { started = true }
+            return !started
+        }
+        if isFirst { Thread.sleep(forTimeInterval: SlowX2Upscaler.seconds(first)) }
+        return try rest.upscale(src)
+    }
+}
+
 /// Nearest-neighbour ×2 that sleeps per frame, so a render can be caught
 /// mid-way.
 struct SlowX2Upscaler: FrameUpscaler {
     let factor = 2
     var delay: Duration = .milliseconds(20)
 
+    static func seconds(_ d: Duration) -> Double {
+        Double(d.components.attoseconds) * 1e-18 + Double(d.components.seconds)
+    }
+
     func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
-        Thread.sleep(forTimeInterval: Double(delay.components.attoseconds) * 1e-18 + Double(delay.components.seconds))
+        Thread.sleep(forTimeInterval: Self.seconds(delay))
         let w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src)
         let same = try PixelBuffers.tryMake(width: w, height: h, format: kCVPixelFormatType_64RGBAHalf)
         PixelBuffers.convertBGRA8ToRGhA(src, into: same)

@@ -123,6 +123,30 @@ import UpscaleCore
         #expect(model.estimatedExportDuration != nil)
     }
 
+    /// A long first frame (as when Core ML loads the model) must not slow the
+    /// estimate down: it measures the steady rate after warm-up.
+    @Test func theMeasuredSpeedLeavesOutTheStartUpCost() async throws {
+        let model = model(upscaler: SlowStartX2Upscaler(first: .milliseconds(2500), rest: .milliseconds(10)))
+        model.settings.scale = .x2
+        model.settings.dedupe = false
+        await model.open(try await TestClip.make(seconds: 8))
+        let clock = ContinuousClock()
+        let started = clock.now
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        let wall = clock.now - started
+        guard case let .ready(_, range) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        let speed = try #require(model.measuredSpeed)
+        let wallSeconds = Double(wall.components.seconds) + Double(wall.components.attoseconds) * 1e-18
+        let wallRate = range.duration.seconds * 24 / wallSeconds
+        print(String(format: "steady %.1f fps vs whole render %.1f fps", speed.sourceFramesPerSecond, wallRate))
+        // 192 frames: a few seconds at steady state plus the 2.5 s start.
+        #expect(speed.sourceFramesPerSecond > wallRate * 1.4)
+    }
+
     @Test func aSettingsChangeMidRenderCancelsAndLeavesNoFiles() async throws {
         let model = model(upscaler: SlowX2Upscaler())
         model.settings.scale = .x2

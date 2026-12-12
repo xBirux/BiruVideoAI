@@ -10,30 +10,47 @@ struct ComparePlayerView: View {
     let source: URL
     let sourceRange: CMTimeRange
     let processed: URL
+    /// Initial curtain position (`--ui-demo` pins it).
+    var initialSplit: CGFloat = 0.5
 
     @State private var playback: ComparePlayback?
     /// Curtain position across the picture, 0…1.
-    @State private var split: CGFloat = 0.5
+    @State private var split: CGFloat?
+    @State private var isFullScreen = false
     @FocusState private var curtainFocused: Bool
+
+    private var currentSplit: CGFloat { split ?? initialSplit }
 
     var body: some View {
         GeometryReader { geo in
             let rect = CompareGeometry.fitRect(aspect: playback?.videoSize, in: geo.size)
             ZStack(alignment: .topLeading) {
-                Color.black
+                Color.clear
+                if rect.width > 0 {
+                    // The picture's card: black behind letterboxing, with the shadow.
+                    RoundedRectangle(cornerRadius: Layout.pictureRadius)
+                        .fill(.black)
+                        .shadow(color: .black.opacity(0.55), radius: 24, y: 10)
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                }
                 if let playback {
-                    CompareLayers(playback: playback, split: split)
+                    CompareLayers(playback: playback, split: currentSplit)
                 }
                 if rect.width > 0 {
                     curtain(in: rect)
-                    badge("Original").position(x: rect.minX + 44, y: rect.minY + 20)
-                    badge("IA").position(x: rect.maxX - 28, y: rect.minY + 20)
+                    badge("Original", systemImage: "film")
+                        .fixedSize()
+                        .position(x: rect.minX + 62, y: rect.minY + 26)
+                    badge("Con IA", systemImage: "sparkles")
+                        .fixedSize()
+                        .position(x: rect.maxX - 58, y: rect.minY + 26)
                 }
                 if let failure = playback?.failure {
                     Label(failure, systemImage: "exclamationmark.circle.fill")
-                        .foregroundStyle(.white)
-                        .padding(10)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular, in: Capsule())
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
             }
@@ -43,10 +60,19 @@ struct ComparePlayerView: View {
                 split = min(max((value.location.x - rect.minX) / rect.width, 0), 1)
                 curtainFocused = true
             })
-            .overlay(alignment: .bottomLeading) { controls.padding(12) }
+            // Outside the curtain's drag gesture, so clicks reach the buttons.
+            .overlay {
+                if rect.width > 0 {
+                    controls
+                        .fixedSize()
+                        .position(x: rect.minX + 62, y: rect.maxY - 34)
+                }
+            }
         }
         .clipped()
         .task(id: processed) {
+            // SwiftUI may start this after `onDisappear`: nothing to set up then.
+            guard !Task.isCancelled else { return }
             playback?.stop()
             let playback = ComparePlayback(source: source, sourceRange: sourceRange, processed: processed)
             self.playback = playback
@@ -56,22 +82,28 @@ struct ComparePlayerView: View {
             playback?.stop()
             playback = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            isFullScreen = false
+        }
     }
 
     private func curtain(in rect: CGRect) -> some View {
-        let x = rect.minX + split * rect.width
+        let x = rect.minX + currentSplit * rect.width
         return ZStack {
             Rectangle()
                 .fill(.white)
                 .frame(width: 2, height: rect.height)
                 .shadow(color: .black.opacity(0.5), radius: 2)
             Image(systemName: "arrow.left.and.right")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.black)
-                .frame(width: 28, height: 28)
+                .frame(width: 34, height: 34)
                 .background(.white, in: Circle())
                 .overlay(Circle().stroke(Color.accentColor, lineWidth: curtainFocused ? 3 : 0))
-                .shadow(color: .black.opacity(0.4), radius: 3)
+                .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
         }
         .position(x: x, y: rect.midY)
         .focusable()
@@ -81,7 +113,7 @@ struct ComparePlayerView: View {
         .onKeyPress(.rightArrow) { move(by: 0.02) }
         .accessibilityElement()
         .accessibilityLabel("Cortina de comparación")
-        .accessibilityValue("\(Int((split * 100).rounded())) % original")
+        .accessibilityValue("\(Int((currentSplit * 100).rounded())) % original")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: _ = move(by: 0.05)
@@ -92,29 +124,49 @@ struct ComparePlayerView: View {
     }
 
     private func move(by delta: CGFloat) -> KeyPress.Result {
-        split = min(max(split + delta, 0), 1)
+        split = min(max(currentSplit + delta, 0), 1)
         return .handled
     }
 
+    /// Play/pause and full screen, floating over the bottom of the picture.
     private var controls: some View {
         let isPlaying = playback?.isPlaying ?? false
-        return Button {
-            playback?.togglePlayback()
-        } label: {
-            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .frame(width: 18, height: 18)
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    playback?.togglePlayback()
+                } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 20, height: 20)
+                }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(playback == nil)
+                .help(isPlaying ? "Pausar (espacio)" : "Reproducir (espacio)")
+                .accessibilityLabel(isPlaying ? "Pausar" : "Reproducir")
+
+                Button {
+                    (NSApp.keyWindow ?? NSApp.mainWindow)?.toggleFullScreen(nil)
+                } label: {
+                    Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left"
+                                                   : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 20, height: 20)
+                }
+                .help(isFullScreen ? "Salir de pantalla completa" : "Pantalla completa")
+                .accessibilityLabel(isFullScreen ? "Salir de pantalla completa" : "Pantalla completa")
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
         }
-        .disabled(playback == nil)
-        .accessibilityLabel(isPlaying ? "Pausar" : "Reproducir")
     }
 
-    private func badge(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.black.opacity(0.55), in: Capsule())
-            .foregroundStyle(.white)
+    private func badge(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.callout.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .glassEffect(.regular, in: Capsule())
             .accessibilityHidden(true)
     }
 }
@@ -156,6 +208,13 @@ final class ComparePlayback {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var sizeObservation: NSKeyValueObservation?
+
+    /// A playback dropped without `stop()` (e.g. a view torn down mid-start)
+    /// still removes its observers.
+    isolated deinit {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        sizeObservation?.invalidate()
+    }
 
     init(source: URL, sourceRange: CMTimeRange, processed: URL) {
         self.sourceRange = sourceRange
@@ -227,11 +286,12 @@ final class ComparePlayback {
     }
 
     /// Plays both from `offset` into the window (processed time `offset` =
-    /// source time `sourceRange.start + offset`).
+    /// source time `sourceRange.start + offset`). `isPlaying` turns true only
+    /// once both players have actually been started; a loop keeps it true
+    /// across the restart.
     func play(from offset: CMTime) async {
         generation += 1
         let generation = generation
-        isPlaying = true
         original.pause()
         processed.pause()
         var offset = offset.isNumeric ? max(offset, .zero) : .zero
@@ -239,13 +299,23 @@ final class ComparePlayback {
         // Exact seeks: a tolerance would let one side land a frame off.
         _ = await original.seek(to: sourceRange.start + offset, toleranceBefore: .zero, toleranceAfter: .zero)
         _ = await processed.seek(to: offset, toleranceBefore: .zero, toleranceAfter: .zero)
-        guard generation == self.generation, ready else { return }
+        guard generation == self.generation else { return }
+        guard ready else { return notStarted() }
         _ = await original.preroll(atRate: 1)
         _ = await processed.preroll(atRate: 1)
-        guard generation == self.generation, ready else { return }
+        guard generation == self.generation else { return }
+        guard ready else { return notStarted() }
         let hostTime = CMClockGetTime(CMClockGetHostTimeClock()) + Self.startLead
         original.setRate(1, time: .invalid, atHostTime: hostTime)
         processed.setRate(1, time: .invalid, atHostTime: hostTime)
+        isPlaying = true
+    }
+
+    /// A start that could not happen (an item is not ready): stay paused.
+    private func notStarted() {
+        isPlaying = false
+        original.pause()
+        processed.pause()
     }
 
     private var ready: Bool {
@@ -305,11 +375,14 @@ private final class CompareLayersView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.backgroundColor = .clear
         for player in [originalLayer, processedLayer] {
             // Both fill the same fitted rect exactly, even if the processed
             // clip's size differs by rounding.
             player.videoGravity = .resize
+            player.cornerRadius = Layout.pictureRadius
+            player.cornerCurve = .continuous
+            player.masksToBounds = true
             layer?.addSublayer(player)
         }
         maskLayer.backgroundColor = NSColor.black.cgColor
