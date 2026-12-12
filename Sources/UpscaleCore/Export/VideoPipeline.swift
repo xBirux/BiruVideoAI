@@ -217,19 +217,22 @@ public actor VideoPipeline {
 
         var audioJobs: [AudioJob] = []
         var skippedAudio = 0
-        for track in audioTracks {
-            if let job = try await AudioJob.make(track: track, asset: asset, writer: writer,
-                                                 passthrough: audioPassthrough) {
-                audioJobs.append(job)
-            } else {
-                skippedAudio += 1
-            }
-        }
-        AudioJob.group(audioJobs, writer: writer)
-        // Container metadata (creation date, location, …): phone videos keep their date.
-        writer.metadata = try await asset.load(.metadata)
-
         do {
+            // Inside the `do`: `AudioJob.make` starts each job's reader, so a
+            // later throw (or cancellation) must cancel them in the `catch`.
+            for track in audioTracks {
+                if let job = try await AudioJob.make(track: track, asset: asset, writer: writer,
+                                                     passthrough: audioPassthrough) {
+                    audioJobs.append(job)
+                } else {
+                    skippedAudio += 1
+                }
+            }
+            AudioJob.group(audioJobs, writer: writer)
+            // Container metadata (creation date, location, …): phone videos keep their date.
+            writer.metadata = try await asset.load(.metadata)
+            try Task.checkCancellation()
+
             guard reader.startReading() else { throw PipelineError.reading(describe(reader.error)) }
             // Audio readers were already started by `AudioJob.make`.
             guard writer.startWriting() else { throw PipelineError.writing(describe(writer.error)) }
