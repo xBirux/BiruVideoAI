@@ -74,10 +74,20 @@ struct OutputFacts {
         let output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
         reader.add(output)
         #expect(reader.startReading())
-        var pts: [CMTime] = []
-        while let sample = output.copyNextSampleBuffer() {
-            // Skip marker buffers (no media) that passthrough reads can return.
-            if CMSampleBufferGetNumSamples(sample) > 0 { pts.append(CMSampleBufferGetOutputPresentationTimeStamp(sample)) }
+        // Blocking reads stay off the cooperative pool (like the pipeline's
+        // stages): with every pool thread parked in `copyNextSampleBuffer`, the
+        // exports running in parallel tests could never drain their readers,
+        // and AVFoundation's shared reader queues deadlocked the whole suite.
+        let unchecked = Unchecked(output)
+        let pts = try await BlockingQueue(label: "OutputFacts.read").run {
+            var pts: [CMTime] = []
+            while let sample = unchecked.value.copyNextSampleBuffer() {
+                // Skip marker buffers (no media) that passthrough reads can return.
+                if CMSampleBufferGetNumSamples(sample) > 0 {
+                    pts.append(CMSampleBufferGetOutputPresentationTimeStamp(sample))
+                }
+            }
+            return pts
         }
         framePTS = pts.sorted()
         videoFrames = pts.count
