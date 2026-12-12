@@ -13,7 +13,7 @@ enum TestClip {
     /// Writes `seconds × fps` frames to a fresh temp directory.
     static func make(width: Int = 160, height: Int = 96, fps: Int = 24, seconds: Int) async throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("iau-apptest-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("biru-apptest-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("clip.mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -84,7 +84,7 @@ enum TestClip {
     /// A fresh, empty preview directory.
     static func previewFiles() -> PreviewFiles {
         PreviewFiles(directory: FileManager.default.temporaryDirectory
-            .appendingPathComponent("iau-preview-\(UUID().uuidString)", isDirectory: true))
+            .appendingPathComponent("biru-preview-\(UUID().uuidString)", isDirectory: true))
     }
 }
 
@@ -117,7 +117,7 @@ final class SlowStartX2Upscaler: FrameUpscaler, @unchecked Sendable {
             defer { started = true }
             return !started
         }
-        if isFirst { Thread.sleep(forTimeInterval: SlowX2Upscaler.seconds(first)) }
+        if isFirst { Thread.sleep(forTimeInterval: first / .seconds(1)) }
         return try rest.upscale(src)
     }
 }
@@ -128,12 +128,8 @@ struct SlowX2Upscaler: FrameUpscaler {
     let factor = 2
     var delay: Duration = .milliseconds(20)
 
-    static func seconds(_ d: Duration) -> Double {
-        Double(d.components.attoseconds) * 1e-18 + Double(d.components.seconds)
-    }
-
     func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
-        Thread.sleep(forTimeInterval: Self.seconds(delay))
+        Thread.sleep(forTimeInterval: delay / .seconds(1))
         let w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src)
         let same = try PixelBuffers.tryMake(width: w, height: h, format: kCVPixelFormatType_64RGBAHalf)
         PixelBuffers.convertBGRA8ToRGhA(src, into: same)

@@ -4,7 +4,7 @@ Medido con `upscale-bench` (`swift run -c release upscale-bench ...`) en un Appl
 
 "Proyección 24 min" = tiempo para un episodio de 24 min a 24 fps con el mismo rendimiento (fps de fotogramas de origen).
 
-Las tablas de exportación completa se midieron antes de Real-CUGAN: "anime" en ellas es Real-ESRGAN AnimeVideo v3, hoy *Anime (suave)* (`--model anime-soft`), y "general-medium" es `--model general-medium`. Las cifras de Real-CUGAN están en [su sección](#real-cugan-anime-tiempo-por-tesela-y-proyección).
+Las tablas de exportación completa se midieron antes de Real-CUGAN: "anime" en ellas es Real-ESRGAN AnimeVideo v3, hoy *Anime suave* (`--model anime-soft`), y "general-medium" es `--model general-medium`. Las cifras de Real-CUGAN están en [su sección](#real-cugan-anime-tiempo-por-tesela-y-proyección).
 
 ## Unidades de cómputo (anime ×2, sin interpolación, 1280×720 → 2560×1440, 24 fps, 30 s = 720 fotogramas)
 
@@ -37,7 +37,7 @@ Las tablas de exportación completa se midieron antes de Real-CUGAN: "anime" en 
 |---|---|---|---|
 | `AnimeCUGAN2x` (*Anime* ×2) | ×2 nativo | 512×512 | 9,65–10,15 |
 | `AnimeCUGAN4x` (*Anime* ×4) | ×4 nativo | 1024×1024 | 13,6–14,0 |
-| `AnimeV3` (*Anime (suave)*, referencia) | ×4 (Lanczos para ×2) | 1024×1024 | 10,5–10,6 |
+| `AnimeV3` (*Anime suave*, referencia) | ×4 (Lanczos para ×2) | 1024×1024 | 10,5–10,6 |
 
 Un fotograma 720p son 24 teselas (6 × 4, teselas de 256 con solape de 16) a cualquier escala.
 
@@ -47,7 +47,7 @@ Un fotograma 720p son 24 teselas (6 × 4, teselas de 256 con solape de 16) a cua
 |---|---|---|
 | *Anime* ×2 (CUGAN 2× nativo) | 232–244 ms | ≈ 2 h 31 min – 2 h 39 min |
 | *Anime* ×4 (CUGAN 4× nativo) | 326–336 ms | ≈ 3 h 29 min – 3 h 35 min |
-| *Anime (suave)* ×2 / ×4 (medido) | ≈ 252 ms | 2 h 45 min / 2 h 42 min |
+| *Anime suave* ×2 / ×4 (medido) | ≈ 252 ms | 2 h 45 min / 2 h 42 min |
 
 El ×2 nativo además se ahorra el intermedio ×4 y el Lanczos, así que la cifra real de ×2 puede quedar algo por debajo. El dedupe reduce estos tiempos igual que con AnimeV3 en material "a doses".
 
@@ -55,12 +55,12 @@ El ×2 nativo además se ahorra el intermedio ×4 y el Lanczos, así que la cifr
 
 **Costuras.** Real-CUGAN calcula medias globales por tesela (bloques SE), así que se comprobó el teselado: en un fotograma real de 624×480 a ×2, la salida por teselas en Core ML (ANE) frente al fotograma completo en PyTorch da **45,29 dB**, sin costuras visibles en zonas de color plano. A ×4 (`AnimeCUGAN4x`, mismo fotograma) da **45,06 dB**; el salto de tono medio entre teselas es inferior a 1/255, sin costuras visibles.
 
-**Exportación real (medida).** DVDRip de anime 624×480 a 25 fps, ×2, sin interpolación, deduplicación activada, 120 s de reloj (`upscale-bench --max-seconds 120`): *Anime* (Real-CUGAN) **22,5 fps** (≈ 27 min por episodio de 24 min) frente a *Anime (suave)* (AnimeV3) **18,8 fps** (≈ 32 min).
+**Exportación real (medida).** DVDRip de anime 624×480 a 25 fps, ×2, sin interpolación, deduplicación activada, 120 s de reloj (`upscale-bench --max-seconds 120`): *Anime* (Real-CUGAN) **22,5 fps** (≈ 27 min por episodio de 24 min) frente a *Anime suave* (AnimeV3) **18,8 fps** (≈ 32 min).
 
 ## Conclusiones
 
 - El cuello de botella es la inferencia en el Neural Engine (≈93 % del tiempo del hilo de reescalado según `sample`); vImage/copias son marginales. No hay optimización barata en el código propio.
-- Con los modelos ×4 de Real-ESRGAN (*Anime (suave)*, *Vídeo real*), ×4 cuesta lo mismo que ×2 (mismo número de teselas; el ×2 solo añade un Lanczos barato). Con *Anime* (Real-CUGAN) el ×4 usa otro modelo, ≈1,4× más lento por tesela que el 2×.
+- Con los modelos ×4 de Real-ESRGAN (*Anime suave*, *Vídeo real*), ×4 cuesta lo mismo que ×2 (mismo número de teselas; el ×2 solo añade un Lanczos barato). Con *Anime* (Real-CUGAN) el ×4 usa otro modelo, ≈1,4× más lento por tesela que el 2×.
 - El coste es proporcional al área: 1080p ≈ 2,25× más teselas que 720p (3,5 → 1,8 fps).
 - `ane` es ligeramente más rápida que `all` (+3,5 % en anime, empate en general-medium) y 1,7× más rápida que la GPU. **Valor por defecto de `CoreMLUpscaler`: `.cpuAndNeuralEngine`.**
-- Un episodio de anime de 24 min a 720p tarda unas 2 h 45 min con *Anime (suave)* (medido) y, según la proyección, unas 2 h 30–2 h 40 min con *Anime* ×2 (menos con dedupe: material "a doses" reduce a la mitad el trabajo de reescalado).
+- Un episodio de anime de 24 min a 720p tarda unas 2 h 45 min con *Anime suave* (medido) y, según la proyección, unas 2 h 30–2 h 40 min con *Anime* ×2 (menos con dedupe: material "a doses" reduce a la mitad el trabajo de reescalado).

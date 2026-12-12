@@ -5,7 +5,7 @@ import Foundation
 public enum UpscaleModel: String, CaseIterable, Sendable {
     /// Real-CUGAN conservative, native ×2 and ×4 ("Anime").
     case anime
-    /// Real-ESRGAN AnimeVideo v3, ×4 ("Anime (suave)").
+    /// Real-ESRGAN AnimeVideo v3, ×4 ("Anime suave").
     case animeSoft
     /// Real-ESRGAN general v3, ×4, three denoise levels ("Vídeo real").
     case generalLow, generalMedium, generalHigh
@@ -52,7 +52,7 @@ public enum ModelCatalog {
     /// Serialises dev-fallback compilation (tests load models in parallel).
     private static let compileLock = NSLock()
 
-    /// Lookup order: app bundle `Resources/Models`, then `$IAU_MODELS_DIR`, then
+    /// Lookup order: app bundle `Resources/Models`, then `$BIRU_MODELS_DIR`, then
     /// (development/tests) the repo's `Models/<Name>.mlpackage`, compiled once and
     /// cached in `$TMPDIR/BiruVideoAIModels`.
     public static func url(fileName: String) throws -> URL {
@@ -65,7 +65,7 @@ public enum ModelCatalog {
             if fm.fileExists(atPath: url.path(percentEncoded: false)) { return url }
             searched.append(url.path(percentEncoded: false))
         }
-        if let dir = ProcessInfo.processInfo.environment["IAU_MODELS_DIR"], !dir.isEmpty {
+        if let dir = ProcessInfo.processInfo.environment["BIRU_MODELS_DIR"], !dir.isEmpty {
             let url = URL(filePath: dir, directoryHint: .isDirectory).appending(path: compiled)
             if fm.fileExists(atPath: url.path(percentEncoded: false)) { return url }
             searched.append(url.path(percentEncoded: false))

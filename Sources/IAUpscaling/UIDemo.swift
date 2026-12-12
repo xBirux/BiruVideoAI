@@ -70,11 +70,6 @@ struct UIDemo {
         return demo
     }
 
-    private static func option(_ name: String, in args: [String]) -> String? {
-        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
-        return args[i + 1]
-    }
-
     /// Its own temp directories, so a demo never touches the files of a
     /// normal running copy of the app.
     static let directory = FileManager.default.temporaryDirectory

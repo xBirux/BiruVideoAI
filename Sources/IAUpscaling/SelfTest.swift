@@ -178,11 +178,6 @@ enum SelfTest {
 
     // MARK: - Helpers
 
-    private static func option(_ name: String, in args: [String]) -> String? {
-        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
-        return args[i + 1]
-    }
-
     /// Runs `body` off the main thread, parks the main thread, exits 0 or 1.
     private static func run(_ body: @escaping @Sendable () async throws -> Void) -> Never {
         setvbuf(stdout, nil, _IOLBF, 0)

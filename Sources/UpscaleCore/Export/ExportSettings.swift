@@ -91,7 +91,7 @@ extension ExportSettings {
 
     /// Call after `model` changed from `previous`: switching between an anime
     /// model and Vídeo real resets `dedupe` to the new model's default (the user
-    /// can still change it afterwards); Anime ↔ Anime (suave) and changing the
+    /// can still change it afterwards); Anime ↔ Anime suave and changing the
     /// denoise level keep it.
     public mutating func applyModelDefaults(previous: UpscaleModel) {
         if model.defaultDedupe != previous.defaultDedupe { dedupe = model.defaultDedupe }

@@ -1,7 +1,7 @@
 import CoreML
 import CoreVideo
 import Testing
-import UpscaleCore
+@testable import UpscaleCore
 
 /// Nearest-neighbour ×`scale` stand-in for the model: [1,3,256,256] → [1,3,256·scale,256·scale] fp16.
 private struct NearestRunner: TileRunner {
@@ -193,7 +193,7 @@ private func isRGhA(_ pb: CVPixelBuffer) -> Bool {
         let expectedClear: [Float] = [128 / 255, 3 / 255, 240 / 255, 1]
         for c in 0..<4 { #expect(abs(rgba[q + c] - expectedClear[c]) <= 1 / 255) }
 
-        let back = PixelBuffers.toBGRA8(out)
+        let back = try PixelBuffers.tryToBGRA8(out)
         #expect(CVPixelBufferGetPixelFormatType(back) == kCVPixelFormatType_32BGRA)
         CVPixelBufferLockBaseAddress(back, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(back, .readOnly) }

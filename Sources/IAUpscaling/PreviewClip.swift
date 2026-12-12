@@ -108,7 +108,7 @@ struct PreviewSpeed: Equatable {
             sourceFramesPerSecond = frames * rate
             return
         }
-        let seconds = Double(wallTime.components.seconds) + Double(wallTime.components.attoseconds) * 1e-18
+        let seconds = wallTime / .seconds(1)
         guard seconds > 0 else { return nil }
         sourceFramesPerSecond = frames / seconds
     }

@@ -252,8 +252,7 @@ final class AppModel {
             do {
                 _ = try await pipeline.run { [weak self] p in
                     let elapsed = clock.now - started
-                    samples.append(RenderSample(elapsed: Double(elapsed.components.seconds)
-                                                    + Double(elapsed.components.attoseconds) * 1e-18,
+                    samples.append(RenderSample(elapsed: elapsed / .seconds(1),
                                                 fraction: p.fraction))
                     Task { @MainActor in
                         guard let self, self.previewID == id, self.previewState.isRendering else { return }

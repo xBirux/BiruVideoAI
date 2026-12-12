@@ -17,7 +17,7 @@ public enum PixelBuffers {
 
     /// A new IOSurface-backed pixel buffer. Traps on invalid arguments or
     /// allocation failure; production paths use `tryMake`.
-    public static func make(width: Int, height: Int, format: OSType) -> CVPixelBuffer {
+    static func make(width: Int, height: Int, format: OSType) -> CVPixelBuffer {
         do {
             return try tryMake(width: width, height: height, format: format)
         } catch {
@@ -35,22 +35,11 @@ public enum PixelBuffers {
         return pb
     }
 
-    /// Converts an RGhA (`64RGBAHalf`) buffer to 8-bit BGRA (values clamped to
-    /// [0, 1]). A BGRA input is returned as is. Traps on allocation failure;
-    /// production paths use `tryToBGRA8`.
-    public static func toBGRA8(_ src: CVPixelBuffer) -> CVPixelBuffer {
-        do {
-            return try tryToBGRA8(src)
-        } catch {
-            preconditionFailure("toBGRA8 failed: \(error)")
-        }
-    }
-
     /// Converts an RGhA (`64RGBAHalf`) or BGRA buffer to a new 8-bit BGRA buffer,
     /// keeping the top-left `cropWidth`×`cropHeight` pixels (default: all). A BGRA
     /// input that needs no crop is returned as is. Throws on an unsupported
     /// format, a crop larger than the source, or allocation failure.
-    public static func tryToBGRA8(_ src: CVPixelBuffer, cropWidth: Int? = nil, cropHeight: Int? = nil) throws -> CVPixelBuffer {
+    static func tryToBGRA8(_ src: CVPixelBuffer, cropWidth: Int? = nil, cropHeight: Int? = nil) throws -> CVPixelBuffer {
         let w = cropWidth ?? CVPixelBufferGetWidth(src), h = cropHeight ?? CVPixelBufferGetHeight(src)
         let format = CVPixelBufferGetPixelFormatType(src)
         if format == kCVPixelFormatType_32BGRA, w == CVPixelBufferGetWidth(src), h == CVPixelBufferGetHeight(src) {

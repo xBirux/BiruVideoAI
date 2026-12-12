@@ -904,18 +904,13 @@ final class VideoSink {
     private func makeProgress(now: ContinuousClock.Instant, fraction: Double) -> ExportProgress {
         samples.append((now, framesWritten))
         while samples.count > 2, now - samples[1].time >= Self.rateWindow { samples.removeFirst() }
-        let elapsed = Self.seconds(now - start)
-        let window = Self.seconds(now - samples[0].time)
+        let elapsed = (now - start) / .seconds(1)
+        let window = (now - samples[0].time) / .seconds(1)
         let fps = window >= 0.25
             ? Double(framesWritten - samples[0].frames) / window
             : (elapsed > 0 ? Double(framesWritten) / elapsed : 0)
         let remaining: Duration? = fraction > 0 ? .seconds(elapsed * (1 - fraction) / fraction) : nil
         return ExportProgress(fraction: fraction, framesPerSecond: fps, remaining: remaining)
-    }
-
-    private static func seconds(_ d: Duration) -> Double {
-        let c = d.components
-        return Double(c.seconds) + Double(c.attoseconds) * 1e-18
     }
 
     private static func tagRec709(_ buffer: CVPixelBuffer) {

@@ -40,29 +40,4 @@ import Testing
         #expect(DisplayFormat.clock(3723) == "1:02:03")
         #expect(DisplayFormat.timecode(252.7) == "00:04:12")
     }
-
-    @Test func cgImageRoundTripKeepsPixels() throws {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let w = 5, h = 3
-        var bytes = [UInt8](repeating: 255, count: w * h * 4)
-        for i in 0..<(w * h) {
-            bytes[4 * i] = UInt8(i * 10)         // B
-            bytes[4 * i + 1] = UInt8(200 - i)    // G
-            bytes[4 * i + 2] = UInt8(i * 7)      // R
-        }
-        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        let ctx = try #require(CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8,
-                                         bytesPerRow: w * 4, space: space, bitmapInfo: info))
-        let image = try #require(ctx.makeImage())
-
-        let buffer = try PixelBuffers.bgra8(from: image, colorSpace: space)
-        #expect(CVPixelBufferGetWidth(buffer) == w && CVPixelBufferGetHeight(buffer) == h)
-        let back = try PixelBuffers.cgImage(from: buffer, colorSpace: space)
-        let data = try #require(back.dataProvider?.data as Data?)
-        for y in 0..<h {
-            for x in 0..<(w * 4) {
-                #expect(data[y * back.bytesPerRow + x] == bytes[y * w * 4 + x])
-            }
-        }
-    }
 }

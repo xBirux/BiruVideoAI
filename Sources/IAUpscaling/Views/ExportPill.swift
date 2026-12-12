@@ -59,19 +59,9 @@ struct ExportPill: View {
     /// "Unos 410 MB · ≈ 12 min"; the time only once a preview measured it.
     private var detail: String {
         guard case let .success(plan)? = model.plan else { return "Revisa los ajustes" }
-        let size = "Unos " + plan.estimatedBytes.formatted(.byteCount(style: .file).locale(Locale(identifier: "es_ES")))
+        let size = "Unos " + plan.estimatedBytes.formatted(.byteCount(style: .file).locale(AppFormat.locale))
         guard let estimate = model.estimatedExportDuration else { return size }
-        return "\(size) · ≈ \(Self.approximate(estimate))"
-    }
-
-    /// "40 s" under a minute (at least 1 s); above it, minutes rounded to the
-    /// nearest: "1 min" (61 s), "2 min" (90 s), "1 h 05 min".
-    nonisolated static func approximate(_ duration: Duration) -> String {
-        let seconds = max(Int(duration.components.seconds), 1)
-        if seconds < 60 { return "\(seconds) s" }
-        let minutes = Int((Double(seconds) / 60).rounded(.toNearestOrAwayFromZero))
-        if minutes < 60 { return "\(minutes) min" }
-        return String(format: "%d h %02d min", minutes / 60, minutes % 60)
+        return "\(size) · ≈ \(AppFormat.approximate(estimate))"
     }
 
     // MARK: Exporting
@@ -120,7 +110,7 @@ struct ExportPill: View {
     private func remainingLine(_ progress: ExportProgress) -> String {
         let remaining = DisplayFormat.remaining(progress.remaining)
         let speed = progress.framesPerSecond.formatted(.number.precision(.fractionLength(1))
-            .locale(Locale(identifier: "es_ES")))
+            .locale(AppFormat.locale))
         return remaining.prefix(1).uppercased() + remaining.dropFirst() + " · \(speed) fps"
     }
 }

@@ -132,24 +132,24 @@ import Testing
         s.dedupe = false  // the user turns it off…
         s.model = .animeSoft
         s.applyModelDefaults(previous: .anime)
-        #expect(!s.dedupe)  // …and Anime → Anime (suave) keeps it off
+        #expect(!s.dedupe)  // …and Anime → Anime suave keeps it off
         s.dedupe = true
         s.model = .anime
         s.applyModelDefaults(previous: .animeSoft)
-        #expect(s.dedupe)  // Anime (suave) → Anime keeps it on
+        #expect(s.dedupe)  // Anime suave → Anime keeps it on
         s.dedupe = false
         s.model = .animeSoft
         s.applyModelDefaults(previous: .anime)
         s.model = .generalLow
         s.applyModelDefaults(previous: .animeSoft)
-        #expect(!s.dedupe)  // Anime (suave) → Vídeo real: off
+        #expect(!s.dedupe)  // Anime suave → Vídeo real: off
         s.dedupe = true
         s.model = .generalMedium
         s.applyModelDefaults(previous: .generalLow)
         s.model = .animeSoft
         s.dedupe = false
         s.applyModelDefaults(previous: .generalMedium)
-        #expect(s.dedupe)  // Vídeo real → Anime (suave): on
+        #expect(s.dedupe)  // Vídeo real → Anime suave: on
         s.model = .generalHigh
         s.applyModelDefaults(previous: .animeSoft)
         #expect(!s.dedupe)  // and back to Vídeo real: off

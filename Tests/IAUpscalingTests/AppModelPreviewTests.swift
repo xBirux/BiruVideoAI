@@ -218,7 +218,7 @@ import UpscaleCore
             return
         }
         let speed = try #require(model.measuredSpeed)
-        let wallSeconds = Double(wall.components.seconds) + Double(wall.components.attoseconds) * 1e-18
+        let wallSeconds = wall / .seconds(1)
         let wallRate = range.duration.seconds * 24 / wallSeconds
         print(String(format: "steady %.1f fps vs whole render %.1f fps", speed.sourceFramesPerSecond, wallRate))
         // 192 frames: a few seconds at steady state plus the 2.5 s start.

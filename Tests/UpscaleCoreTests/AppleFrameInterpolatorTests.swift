@@ -1,7 +1,7 @@
 import CoreVideo
 import Foundation
 import Testing
-import UpscaleCore
+@testable import UpscaleCore
 
 /// Black RGhA frame with an opaque white `side`×`side` square at (`x`, `y`).
 private func squareFrame(width: Int, height: Int, x: Int, y: Int, side: Int = 64) -> CVPixelBuffer {
