@@ -1,53 +1,177 @@
 import AVFoundation
 import CoreVideo
 
-/// Writes small synthetic H.264 videos for tests. Extend with parameters
-/// (defaults keep existing call sites valid).
+/// Writes small synthetic H.264 videos for tests: a white square moving over a
+/// dark grey background, optionally with sine-wave audio tracks. Extend with
+/// parameters (defaults keep existing call sites valid).
 enum SyntheticVideo {
     struct Failure: Error { let message: String }
 
-    static func make(width: Int, height: Int, fps: Int, seconds: Int) async throws -> URL {
+    static let sampleRate = 44_100
+    static let squareSide = 40
+    /// Square displacement per drawing (px).
+    static let step = 4
+
+    /// - Parameters:
+    ///   - audioTracks: number of mono sine tracks (440 Hz, 660 Hz, …).
+    ///   - transform: the video track's `preferredTransform`.
+    ///   - onTwos: each drawing is held for two frames (anime "on twos").
+    ///   - pcmAudio: write the audio as 16-bit LPCM in a QuickTime file (instead
+    ///     of AAC in MP4), to exercise the AAC re-encode fallback.
+    static func make(width: Int, height: Int, fps: Int, seconds: Int, audioTracks: Int = 0,
+                     transform: CGAffineTransform = .identity, onTwos: Bool = false,
+                     pcmAudio: Bool = false) async throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("synthetic-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("video.mp4")
+        let url = dir.appendingPathComponent(pcmAudio ? "video.mov" : "video.mp4")
 
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        let writer = try AVAssetWriter(outputURL: url, fileType: pcmAudio ? .mov : .mp4)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_000_000],
         ])
-        input.expectsMediaDataInRealTime = false
+        video.expectsMediaDataInRealTime = false
+        video.transform = transform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: input,
+            assetWriterInput: video,
             sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: height,
             ])
-        writer.add(input)
+        writer.add(video)
+
+        let audioSettings: [String: Any] = pcmAudio ? [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ] : [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 96_000,
+        ]
+        let audio = (0..<audioTracks).map { _ in
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            input.expectsMediaDataInRealTime = false
+            writer.add(input)
+            return input
+        }
+        let audioFormat = try pcmFormat()
+
         guard writer.startWriting() else { throw writer.error ?? Failure(message: "startWriting") }
         writer.startSession(atSourceTime: .zero)
 
-        for i in 0..<(fps * seconds) {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-            var pb: CVPixelBuffer?
-            guard let pool = adaptor.pixelBufferPool,
-                  CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess,
-                  let buffer = pb else { throw Failure(message: "pixel buffer") }
-            CVPixelBufferLockBaseAddress(buffer, [])
-            if let base = CVPixelBufferGetBaseAddress(buffer) {
-                memset(base, Int32((i * 7) & 0xFF), CVPixelBufferGetBytesPerRow(buffer) * height)
+        // Feed every track round-robin so the writer can interleave them.
+        let frameCount = fps * seconds
+        let audioFrames = sampleRate * seconds
+        let chunk = 1024
+        var nextVideo = 0
+        var nextAudio = [Int](repeating: 0, count: audioTracks)
+        while nextVideo < frameCount || nextAudio.contains(where: { $0 < audioFrames }) {
+            var progressed = false
+            if nextVideo < frameCount, video.isReadyForMoreMediaData {
+                let buffer = try drawFrame(adaptor, width: width, height: height,
+                                           drawing: onTwos ? nextVideo / 2 : nextVideo)
+                guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(nextVideo), timescale: Int32(fps))) else {
+                    throw writer.error ?? Failure(message: "append video")
+                }
+                nextVideo += 1
+                if nextVideo == frameCount { video.markAsFinished() }
+                progressed = true
             }
-            CVPixelBufferUnlockBaseAddress(buffer, [])
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(i), timescale: Int32(fps))) else {
-                throw writer.error ?? Failure(message: "append")
+            for t in 0..<audioTracks where nextAudio[t] < audioFrames && audio[t].isReadyForMoreMediaData {
+                let count = min(chunk, audioFrames - nextAudio[t])
+                let sample = try sineBuffer(frequency: 440 + 220 * Double(t), start: nextAudio[t],
+                                            count: count, format: audioFormat)
+                guard audio[t].append(sample) else { throw writer.error ?? Failure(message: "append audio") }
+                nextAudio[t] += count
+                if nextAudio[t] == audioFrames { audio[t].markAsFinished() }
+                progressed = true
+            }
+            if !progressed {
+                if writer.status == .failed { throw writer.error ?? Failure(message: "writer failed") }
+                try await Task.sleep(for: .milliseconds(1))
             }
         }
-        input.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? Failure(message: "finish") }
         return url
+    }
+
+    /// Dark grey frame with a white square whose x position depends on `drawing`.
+    private static func drawFrame(_ adaptor: AVAssetWriterInputPixelBufferAdaptor, width: Int, height: Int,
+                                  drawing: Int) throws -> CVPixelBuffer {
+        var pb: CVPixelBuffer?
+        guard let pool = adaptor.pixelBufferPool,
+              CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess,
+              let buffer = pb else { throw Failure(message: "pixel buffer") }
+        let side = min(squareSide, width, height)
+        let travel = max(1, width - side - 16)
+        let x0 = 8 + (drawing * step) % travel
+        let y0 = (height - side) / 2
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { throw Failure(message: "base address") }
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        for y in 0..<height {
+            let row = (base + y * rowBytes).assumingMemoryBound(to: UInt32.self)
+            let inRows = y >= y0 && y < y0 + side
+            for x in 0..<width {
+                // BGRA little-endian: 0xAARRGGBB
+                row[x] = inRows && x >= x0 && x < x0 + side ? 0xFFFF_FFFF : 0xFF28_2828
+            }
+        }
+        return buffer
+    }
+
+    private static func pcmFormat() throws -> CMAudioFormatDescription {
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: Double(sampleRate), mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1,
+            mBitsPerChannel: 16, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        let status = CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil,
+                                                    magicCookieSize: 0, magicCookie: nil, extensions: nil,
+                                                    formatDescriptionOut: &format)
+        guard status == noErr, let format else { throw Failure(message: "audio format \(status)") }
+        return format
+    }
+
+    /// `count` mono Int16 samples of a sine wave starting at sample `start`.
+    private static func sineBuffer(frequency: Double, start: Int, count: Int,
+                                   format: CMAudioFormatDescription) throws -> CMSampleBuffer {
+        var samples = [Int16](repeating: 0, count: count)
+        for i in 0..<count {
+            let t = Double(start + i) / Double(sampleRate)
+            samples[i] = Int16(8000 * sin(2 * .pi * frequency * t))
+        }
+        let length = count * 2
+        var block: CMBlockBuffer?
+        var status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: nil, memoryBlock: nil, blockLength: length, blockAllocator: nil,
+            customBlockSource: nil, offsetToData: 0, dataLength: length,
+            flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+        guard status == noErr, let block else { throw Failure(message: "block buffer \(status)") }
+        status = samples.withUnsafeBytes {
+            CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0,
+                                          dataLength: length)
+        }
+        guard status == noErr else { throw Failure(message: "block bytes \(status)") }
+        var sample: CMSampleBuffer?
+        status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
+            presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(sampleRate)),
+            packetDescriptions: nil, sampleBufferOut: &sample)
+        guard status == noErr, let sample else { throw Failure(message: "sample buffer \(status)") }
+        return sample
     }
 }

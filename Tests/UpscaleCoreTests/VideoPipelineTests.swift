@@ -1,0 +1,326 @@
+import AVFoundation
+import CoreVideo
+import Foundation
+import Testing
+@testable import UpscaleCore
+
+/// Fast fake: nearest-neighbour ×2, BGRA 8-bit in, IOSurface RGhA out.
+struct NearestX2Upscaler: FrameUpscaler {
+    let factor = 2
+
+    func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
+        let w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src)
+        let same = try PixelBuffers.tryMake(width: w, height: h, format: kCVPixelFormatType_64RGBAHalf)
+        PixelBuffers.convertBGRA8ToRGhA(src, into: same)
+        let dst = try PixelBuffers.tryMake(width: 2 * w, height: 2 * h, format: kCVPixelFormatType_64RGBAHalf)
+        PixelBuffers.withLocked(same, readOnly: true) { s in
+            PixelBuffers.withLocked(dst, readOnly: false) { d in
+                for y in 0..<(2 * h) {
+                    let sRow = (s.data + (y / 2) * s.rowBytes).assumingMemoryBound(to: UInt64.self)
+                    let dRow = (d.data + y * d.rowBytes).assumingMemoryBound(to: UInt64.self)
+                    for x in 0..<(2 * w) { dRow[x] = sRow[x / 2] }
+                }
+            }
+        }
+        return dst
+    }
+}
+
+/// Counts the frames that go through the wrapped upscaler.
+final class CountingUpscaler: FrameUpscaler, @unchecked Sendable {
+    let inner: any FrameUpscaler
+    private let lock = NSLock()
+    private var calls = 0
+
+    init(_ inner: any FrameUpscaler) { self.inner = inner }
+    var factor: Int { inner.factor }
+    var count: Int { lock.withLock { calls } }
+
+    func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
+        lock.withLock { calls += 1 }
+        return try inner.upscale(src)
+    }
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func increment() { lock.withLock { value += 1 } }
+    var count: Int { lock.withLock { value } }
+}
+
+/// What the tests measure on an exported file.
+struct OutputFacts {
+    let width: Int
+    let height: Int
+    let videoFrames: Int
+    /// Presentation times of the video frames, sorted.
+    let framePTS: [CMTime]
+    let videoDuration: Double
+    let transform: CGAffineTransform
+    let audioTracks: Int
+    let audioDurations: [Double]
+
+    init(_ url: URL) async throws {
+        let asset = AVURLAsset(url: url)
+        let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let (size, range, transform) = try await video.load(.naturalSize, .timeRange, .preferredTransform)
+        width = Int(size.width)
+        height = Int(size.height)
+        videoDuration = range.duration.seconds
+        self.transform = transform
+
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        reader.add(output)
+        #expect(reader.startReading())
+        var pts: [CMTime] = []
+        while let sample = output.copyNextSampleBuffer() {
+            // Skip marker buffers (no media) that passthrough reads can return.
+            if CMSampleBufferGetNumSamples(sample) > 0 { pts.append(CMSampleBufferGetOutputPresentationTimeStamp(sample)) }
+        }
+        framePTS = pts.sorted()
+        videoFrames = pts.count
+
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        audioTracks = audio.count
+        var durations: [Double] = []
+        for track in audio { durations.append(try await track.load(.timeRange).duration.seconds) }
+        audioDurations = durations
+    }
+}
+
+private func settings(scale: ScaleOption = .x2, frameRate: FrameRateTarget, dedupe: Bool = true) -> ExportSettings {
+    ExportSettings(model: .anime, scale: scale, frameRate: frameRate, dedupe: dedupe, codec: .hevc, quality: .medium)
+}
+
+/// Exports `source` next to it as `out.<ext>` and returns the output URL.
+private func export(_ source: URL, _ settings: ExportSettings, upscaler: any FrameUpscaler = NearestX2Upscaler(),
+                    ext: String = "mp4") async throws -> URL {
+    let info = try await InputInspector.inspect(source)
+    let destination = source.deletingLastPathComponent().appendingPathComponent("out.\(ext)")
+    let pipeline = VideoPipeline(input: info, settings: settings, destination: destination, upscaler: upscaler)
+    let url = try await pipeline.run { _ in }
+    #expect(url == destination)
+    return url
+}
+
+private func cleanUp(_ source: URL) {
+    try? FileManager.default.removeItem(at: source.deletingLastPathComponent())
+}
+
+@Suite struct VideoPipelineTests {
+    @Test func x2DoubleFps() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 2, audioTracks: 1)
+        defer { cleanUp(source) }
+        let out = try await export(source, settings(frameRate: .double))
+        let facts = try await OutputFacts(out)
+        #expect(facts.width == 640 && facts.height == 360)
+        #expect(abs(facts.videoFrames - 96) <= 2)
+        #expect(abs(facts.videoDuration - 2) <= 0.05)
+        #expect(facts.audioTracks == 1)
+        // Evenly spaced at exactly 1/48 s (no timescale rounding).
+        let step = CMTime(value: 1, timescale: 48)
+        for (a, b) in zip(facts.framePTS, facts.framePTS.dropFirst()) { #expect(b - a == step) }
+        let names = try FileManager.default.contentsOfDirectory(atPath: out.deletingLastPathComponent().path)
+        #expect(!names.contains { $0.contains(".partial") })
+    }
+
+    @Test func noAudioSucceeds() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original)))
+        #expect(facts.width == 640 && facts.height == 360)
+        #expect(facts.videoFrames == 24)
+        #expect(facts.audioTracks == 0)
+    }
+
+    @Test func twoAudioTracksCopied() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original), ext: "mov"))
+        #expect(facts.audioTracks == 2)
+        for duration in facts.audioDurations { #expect(abs(duration - 1) < 0.05) }
+    }
+
+    @Test func audioReencodedToAACWhenPassthroughUnavailable() async throws {
+        // MP4 accepts LPCM passthrough, so force the fallback path.
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 1,
+                                                   pcmAudio: true)
+        defer { cleanUp(source) }
+        let info = try await InputInspector.inspect(source)
+        let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+        let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .original), destination: destination,
+                                     upscaler: NearestX2Upscaler())
+        await pipeline.forceAudioReencode()
+        let out = try await pipeline.run { _ in }
+        let facts = try await OutputFacts(out)
+        #expect(facts.audioTracks == 1)
+        let track = try #require(try await AVURLAsset(url: out).loadTracks(withMediaType: .audio).first)
+        let (formats, rate) = try await track.load(.formatDescriptions, .estimatedDataRate)
+        let format = try #require(formats.first)
+        #expect(CMFormatDescriptionGetMediaSubType(format) == kAudioFormatMPEG4AAC)
+        #expect(rate > 150_000)  // ~256 kbps target
+        #expect(abs(try #require(facts.audioDurations.first) - 1) < 0.05)
+    }
+
+    @Test func pcmAudioPassthroughIntoMP4() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 1,
+                                                   pcmAudio: true)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original)))
+        #expect(facts.audioTracks == 1)
+    }
+
+    @Test func rotationPreserved() async throws {
+        let rotation = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 180, ty: 0)
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, transform: rotation)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original)))
+        #expect(facts.transform == rotation)
+        #expect(facts.width == 640 && facts.height == 360)
+    }
+
+    @Test func cancelLeavesNothing() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 2, audioTracks: 1)
+        defer { cleanUp(source) }
+        let dir = source.deletingLastPathComponent()
+        let info = try await InputInspector.inspect(source)
+        let destination = dir.appendingPathComponent("out.mp4")
+        let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .double), destination: destination,
+                                     upscaler: NearestX2Upscaler())
+        let callbacks = Counter()
+        let task = Task {
+            try await pipeline.run { _ in
+                callbacks.increment()
+                withUnsafeCurrentTask { $0?.cancel() }  // cancels the task running the export
+            }
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(callbacks.count >= 1)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(!names.contains { $0.contains(".partial") })
+        #expect(!names.contains("out.mp4"))
+    }
+
+    @Test func onTwosUpscalesOnlyUnique() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 2, onTwos: true)
+        defer { cleanUp(source) }
+        let counting = CountingUpscaler(NearestX2Upscaler())
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original), upscaler: counting))
+        #expect(facts.videoFrames == 48)
+        #expect(abs(counting.count - 24) <= 3)
+    }
+
+    @Test func allFramesUpscaledWithoutDedupe() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, onTwos: true)
+        defer { cleanUp(source) }
+        let counting = CountingUpscaler(NearestX2Upscaler())
+        _ = try await export(source, settings(frameRate: .original, dedupe: false), upscaler: counting)
+        #expect(counting.count == 24)
+    }
+
+    @Test func audioInSync() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 2, audioTracks: 1)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .double)))
+        let audio = try #require(facts.audioDurations.first)
+        #expect(abs(audio - facts.videoDuration) <= 1.0 / 48 + 0.001)
+    }
+
+    @Test func replacesExistingDestinationOnSuccess() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+        try Data("old".utf8).write(to: destination)
+        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original)))
+        #expect(facts.videoFrames == 24)
+    }
+
+    @Test func passthroughScaleUsesSourceSize() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(scale: .off, frameRate: .double),
+                                                           upscaler: PassthroughUpscaler()))
+        #expect(facts.width == 320 && facts.height == 180)
+        #expect(abs(facts.videoFrames - 48) <= 2)
+    }
+
+    @Test func oddSourceCroppedToEvenOutput() async throws {
+        let source = try await SyntheticVideo.make(width: 321, height: 181, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        let facts = try await OutputFacts(try await export(source, settings(scale: .off, frameRate: .double),
+                                                           upscaler: PassthroughUpscaler()))
+        #expect(facts.width == 320 && facts.height == 180)
+        #expect(abs(facts.videoFrames - 48) <= 2)
+    }
+
+    @Test func upscalerFactorMustMatchSettings() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        await #expect(throws: PipelineError.self) {
+            _ = try await export(source, settings(scale: .x4, frameRate: .original))
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: source.deletingLastPathComponent().path)
+        #expect(names == ["video.mp4"])
+    }
+}
+
+@Suite struct PixelBufferConversionTests {
+    @Test func rghaToBGRACrops() throws {
+        let src = PixelBuffers.make(width: 5, height: 3, format: kCVPixelFormatType_64RGBAHalf)
+        PixelBuffers.withLocked(src, readOnly: false) { b in
+            for y in 0..<3 {
+                let row = (b.data + y * b.rowBytes).assumingMemoryBound(to: Float16.self)
+                for x in 0..<5 {
+                    row[x * 4] = 1; row[x * 4 + 1] = 0.5; row[x * 4 + 2] = 0; row[x * 4 + 3] = 1
+                }
+            }
+        }
+        let dst = try PixelBuffers.tryToBGRA8(src, cropWidth: 4, cropHeight: 2)
+        #expect(CVPixelBufferGetWidth(dst) == 4 && CVPixelBufferGetHeight(dst) == 2)
+        #expect(CVPixelBufferGetPixelFormatType(dst) == kCVPixelFormatType_32BGRA)
+        PixelBuffers.withLocked(dst, readOnly: true) { b in
+            let p = b.data.assumingMemoryBound(to: UInt8.self)
+            #expect(p[0] == 0 && abs(Int(p[1]) - 128) <= 1 && p[2] == 255 && p[3] == 255)
+        }
+    }
+
+    @Test func cropLargerThanSourceThrows() {
+        let src = PixelBuffers.make(width: 4, height: 4, format: kCVPixelFormatType_64RGBAHalf)
+        #expect(throws: (any Error).self) { try PixelBuffers.tryToBGRA8(src, cropWidth: 6, cropHeight: 4) }
+    }
+}
+
+@Suite struct BoundedChannelTests {
+    @Test func deliversInOrderThenFinishes() async throws {
+        let channel = BoundedChannel<Int>(capacity: 3)
+        let producer = Task {
+            for i in 0..<10 { try await channel.send(i) }
+            channel.finish()
+        }
+        var received: [Int] = []
+        while let value = try await channel.receive() { received.append(value) }
+        try await producer.value
+        #expect(received == Array(0..<10))
+    }
+
+    @Test func closeWakesBlockedSender() async throws {
+        struct Boom: Error {}
+        let channel = BoundedChannel<Int>(capacity: 1)
+        try await channel.send(0)
+        let producer = Task { try await channel.send(1) }  // blocks: channel full
+        try await Task.sleep(for: .milliseconds(20))
+        channel.close(throwing: Boom())
+        await #expect(throws: Boom.self) { try await producer.value }
+        await #expect(throws: Boom.self) { _ = try await channel.receive() }
+    }
+
+    @Test func cancellingAWaiterClosesTheChannel() async throws {
+        let channel = BoundedChannel<Int>(capacity: 1)
+        let consumer = Task { try await channel.receive() }
+        try await Task.sleep(for: .milliseconds(20))
+        consumer.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await consumer.value }
+    }
+}

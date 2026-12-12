@@ -36,24 +36,69 @@ public enum PixelBuffers {
     }
 
     /// Converts an RGhA (`64RGBAHalf`) buffer to 8-bit BGRA (values clamped to
-    /// [0, 1]). A BGRA input is returned as is.
+    /// [0, 1]). A BGRA input is returned as is. Traps on allocation failure;
+    /// production paths use `tryToBGRA8`.
     public static func toBGRA8(_ src: CVPixelBuffer) -> CVPixelBuffer {
+        do {
+            return try tryToBGRA8(src)
+        } catch {
+            preconditionFailure("toBGRA8 failed: \(error)")
+        }
+    }
+
+    /// Converts an RGhA (`64RGBAHalf`) or BGRA buffer to a new 8-bit BGRA buffer,
+    /// keeping the top-left `cropWidth`×`cropHeight` pixels (default: all). A BGRA
+    /// input that needs no crop is returned as is. Throws on an unsupported
+    /// format, a crop larger than the source, or allocation failure.
+    public static func tryToBGRA8(_ src: CVPixelBuffer, cropWidth: Int? = nil, cropHeight: Int? = nil) throws -> CVPixelBuffer {
+        let w = cropWidth ?? CVPixelBufferGetWidth(src), h = cropHeight ?? CVPixelBufferGetHeight(src)
         let format = CVPixelBufferGetPixelFormatType(src)
-        if format == kCVPixelFormatType_32BGRA { return src }
-        precondition(format == kCVPixelFormatType_64RGBAHalf, "toBGRA8: unsupported format \(format)")
-        let w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src)
-        let dst = make(width: w, height: h, format: kCVPixelFormatType_32BGRA)
+        if format == kCVPixelFormatType_32BGRA, w == CVPixelBufferGetWidth(src), h == CVPixelBufferGetHeight(src) {
+            return src
+        }
+        try checkConvertible(src, width: w, height: h)
+        let dst = try tryMake(width: w, height: h, format: kCVPixelFormatType_32BGRA)
+        try convertToBGRA8(src, into: dst)
+        return dst
+    }
+
+    /// Converts `src` (RGhA or BGRA) into the 8-bit BGRA buffer `dst`, cropping
+    /// `src` to `dst`'s size (top-left). Throws if `src` is smaller than `dst` or
+    /// either format is unsupported.
+    static func convertToBGRA8(_ src: CVPixelBuffer, into dst: CVPixelBuffer) throws {
+        let w = CVPixelBufferGetWidth(dst), h = CVPixelBufferGetHeight(dst)
+        let dstFormat = CVPixelBufferGetPixelFormatType(dst)
+        guard dstFormat == kCVPixelFormatType_32BGRA else { throw UpscalerError.unsupportedPixelFormat(dstFormat) }
+        try checkConvertible(src, width: w, height: h)
+        let bgra = CVPixelBufferGetPixelFormatType(src) == kCVPixelFormatType_32BGRA
         withLocked(src, readOnly: true) { s in
             withLocked(dst, readOnly: false) { d in
+                if bgra {
+                    var s = vImage_Buffer(data: s.data, height: d.height, width: d.width, rowBytes: s.rowBytes)
+                    var d = d
+                    check(vImageCopyBuffer(&s, &d, 4, vImage_Flags(kvImageNoFlags)))
+                    return
+                }
                 // Half → 8-bit over all 4 interleaved channels, then RGBA → BGRA in place.
-                var s4 = vImage_Buffer(data: s.data, height: s.height, width: s.width * 4, rowBytes: s.rowBytes)
+                var s4 = vImage_Buffer(data: s.data, height: d.height, width: d.width * 4, rowBytes: s.rowBytes)
                 var d4 = vImage_Buffer(data: d.data, height: d.height, width: d.width * 4, rowBytes: d.rowBytes)
                 check(vImageConvert_Planar16FtoPlanar8(&s4, &d4, vImage_Flags(kvImageNoFlags)))
                 var dd = d
                 check(vImagePermuteChannels_ARGB8888(&dd, &dd, [2, 1, 0, 3], vImage_Flags(kvImageNoFlags)))
             }
         }
-        return dst
+    }
+
+    /// `src` is RGhA or BGRA and at least `width`×`height` (both positive).
+    private static func checkConvertible(_ src: CVPixelBuffer, width: Int, height: Int) throws {
+        let format = CVPixelBufferGetPixelFormatType(src)
+        guard format == kCVPixelFormatType_64RGBAHalf || format == kCVPixelFormatType_32BGRA else {
+            throw UpscalerError.unsupportedPixelFormat(format)
+        }
+        guard width > 0, height > 0, width <= CVPixelBufferGetWidth(src), height <= CVPixelBufferGetHeight(src) else {
+            throw UpscalerError.invalidCrop(width: width, height: height,
+                                            source: (CVPixelBufferGetWidth(src), CVPixelBufferGetHeight(src)))
+        }
     }
 
     /// BGRA 8-bit → RGhA of the same size (RGB /255, alpha forced to 1).

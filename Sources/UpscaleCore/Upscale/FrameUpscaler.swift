@@ -19,12 +19,15 @@ public enum UpscalerError: Error, CustomStringConvertible {
     case unsupportedPixelFormat(OSType)
     case pixelBuffer(CVReturn)
     case unexpectedModelOutput(String)
+    case invalidCrop(width: Int, height: Int, source: (width: Int, height: Int))
 
     public var description: String {
         switch self {
         case let .unsupportedPixelFormat(format): "Unsupported input pixel format \(format) (expected 32BGRA)"
         case let .pixelBuffer(status): "Could not create pixel buffer (CVReturn \(status))"
         case let .unexpectedModelOutput(detail): "Unexpected model output: \(detail)"
+        case let .invalidCrop(width, height, source):
+            "Cannot crop \(source.width)x\(source.height) to \(width)x\(height)"
         }
     }
 }
