@@ -2,7 +2,17 @@ import SwiftUI
 import UpscaleCore
 
 /// Model family shown in the "Modelo" picker; *Vídeo real* adds the denoise level.
-private enum ModelFamily: Hashable { case anime, real }
+private enum ModelFamily: Hashable {
+    case anime, animeSoft, real
+
+    init(_ model: UpscaleModel) {
+        switch model {
+        case .anime: self = .anime
+        case .animeSoft: self = .animeSoft
+        case .generalLow, .generalMedium, .generalHigh: self = .real
+        }
+    }
+}
 
 /// Reescalado, Fotogramas and Salida rows, plus the live output plan line.
 struct SettingsPanel: View {
@@ -17,6 +27,7 @@ struct SettingsPanel: View {
                 HStack(spacing: 20) {
                     Picker("Modelo", selection: family) {
                         Text("Anime").tag(ModelFamily.anime)
+                        Text("Anime (suave)").tag(ModelFamily.animeSoft)
                         Text("Vídeo real").tag(ModelFamily.real)
                     }
                     .fixedSize()
@@ -31,7 +42,7 @@ struct SettingsPanel: View {
                     }
                 }
             }
-            if model.settings.model != .anime {
+            if ModelFamily(model.settings.model) == .real {
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                     Picker("Reducción de ruido", selection: $model.settings.model) {
@@ -78,7 +89,7 @@ struct SettingsPanel: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: model.settings.model) { _, new in
-            if new != .anime { realModel = new }
+            if ModelFamily(new) == .real { realModel = new }
         }
     }
 
@@ -90,9 +101,13 @@ struct SettingsPanel: View {
 
     private var family: Binding<ModelFamily> {
         Binding {
-            model.settings.model == .anime ? .anime : .real
+            ModelFamily(model.settings.model)
         } set: { family in
-            model.settings.model = family == .anime ? .anime : realModel
+            model.settings.model = switch family {
+            case .anime: .anime
+            case .animeSoft: .animeSoft
+            case .real: realModel
+            }
         }
     }
 

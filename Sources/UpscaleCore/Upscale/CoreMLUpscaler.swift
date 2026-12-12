@@ -3,17 +3,20 @@ import CoreML
 import CoreVideo
 import Foundation
 
-/// Tiled Real-ESRGAN upscaler. Splits the frame into overlapping 256×256 tiles
-/// (`TileGrid`), runs each through the ×4 model and stitches the crops into an
-/// RGhA buffer; for ×2 the ×4 result is Lanczos-downscaled with vImage.
+/// Tiled Core ML upscaler. Splits the frame into overlapping 256×256 tiles
+/// (`TileGrid`), runs each through the model (native ×2 or ×4) and stitches the
+/// crops into an RGhA buffer. When the model's scale equals the output scale the
+/// tiles are written directly; a ×4 model asked for ×2 writes a ×4 intermediate
+/// that is Lanczos-downscaled with vImage.
 ///
 /// `upscale` is serialised with an internal lock: scratch buffers are reused
 /// across calls, so one instance processes one frame at a time.
 public final class CoreMLUpscaler: FrameUpscaler, @unchecked Sendable {
     public let factor: Int
+    /// Scale of the model itself (each 256 tile becomes 256·modelScale).
+    public let modelScale: Int
 
     private static let tile = 256
-    private static let modelScale = 4
 
     private let runner: TileRunner
     private let lock = NSLock()
@@ -23,23 +26,49 @@ public final class CoreMLUpscaler: FrameUpscaler, @unchecked Sendable {
     /// Source as fp16 planes R, G, B (each width·height), and its 8-bit staging planes.
     private var planes: [Float16] = []
     private var planes8: [UInt8] = []
-    /// ×4 intermediate for `factor == 2`.
+    /// ×`modelScale` intermediate when `factor < modelScale`.
     private var fullRes: CVPixelBuffer?
 
+    /// Loads the file `model` uses for `outputScale` (see `UpscaleModel.file(forScale:)`).
     /// `computeUnits` defaults to CPU + Neural Engine: docs/benchmarks.md shows it is as
     /// fast as or slightly faster than `.all`, and ~1.7× faster than the GPU.
     public convenience init(model: UpscaleModel, outputScale: Int,
                             computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws {
-        let config = MLModelConfiguration()
-        config.computeUnits = computeUnits
-        let mlModel = try MLModel(contentsOf: ModelCatalog.url(for: model), configuration: config)
-        self.init(runner: try CoreMLTileRunner(model: mlModel), outputScale: outputScale)
+        let file = model.file(forScale: outputScale)
+        let mlModel = try Self.loadModel(fileName: file.fileName, nativeScale: file.nativeScale,
+                                         computeUnits: computeUnits)
+        self.init(runner: try CoreMLTileRunner(model: mlModel, outputSide: Self.tile * file.nativeScale),
+                  outputScale: outputScale, modelScale: file.nativeScale)
     }
 
-    public init(runner: TileRunner, outputScale: Int) {
+    /// `modelScale` is what `runner` produces per tile (256 → 256·modelScale);
+    /// `outputScale` must not exceed it. Equal scales write the tiles directly;
+    /// a ×4 model asked for ×2 is Lanczos-downscaled.
+    public init(runner: TileRunner, outputScale: Int, modelScale: Int) {
         precondition(outputScale == 2 || outputScale == 4, "outputScale must be 2 or 4")
+        precondition(modelScale == 2 || modelScale == 4, "modelScale must be 2 or 4")
+        precondition(modelScale >= outputScale, "modelScale must be >= outputScale")
         self.runner = runner
         self.factor = outputScale
+        self.modelScale = modelScale
+    }
+
+    /// Loads `<fileName>.mlmodelc` and checks that its `output` is
+    /// `[1, 3, 256·nativeScale, 256·nativeScale]`, so a wrong or stale model file
+    /// fails here with a clear error instead of on the first tile.
+    static func loadModel(fileName: String, nativeScale: Int, computeUnits: MLComputeUnits) throws -> MLModel {
+        let config = MLModelConfiguration()
+        config.computeUnits = computeUnits
+        let model = try MLModel(contentsOf: ModelCatalog.url(fileName: fileName), configuration: config)
+        let side = tile * nativeScale
+        let expected = [1, 3, side, side]
+        let shape = model.modelDescription.outputDescriptionsByName["output"]?
+            .multiArrayConstraint?.shape.map(\.intValue)
+        guard shape == expected else {
+            throw UpscalerError.unexpectedModelOutput(
+                "\(fileName) output shape \(shape.map { "\($0)" } ?? "missing"), expected \(expected) (×\(nativeScale))")
+        }
+        return model
     }
 
     public func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
@@ -52,7 +81,7 @@ public final class CoreMLUpscaler: FrameUpscaler, @unchecked Sendable {
 
     private func upscaleLocked(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
         let w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src)
-        let s = Self.modelScale
+        let s = modelScale
         loadPlanes(src, width: w, height: h)
 
         let full: CVPixelBuffer
@@ -153,7 +182,7 @@ public final class CoreMLUpscaler: FrameUpscaler, @unchecked Sendable {
 
     /// Writes `crop` of the model output into `dst` (RGhA) at `origin`, clamped to [0, 1], alpha 1.
     private func copyOutput(_ output: MLMultiArray, crop: CGRect, to dst: vImage_Buffer, at origin: CGPoint) throws {
-        let side = Self.tile * Self.modelScale
+        let side = Self.tile * modelScale
         guard output.dataType == .float16, output.shape.map(\.intValue) == [1, 3, side, side] else {
             throw UpscalerError.unexpectedModelOutput("\(output.dataType.rawValue) \(output.shape)")
         }
@@ -196,9 +225,9 @@ final class CoreMLTileRunner: TileRunner, @unchecked Sendable {
     private let model: MLModel
     private let options = MLPredictionOptions()
 
-    init(model: MLModel) throws {
+    /// `outputSide` is the model's output tile side (256·native scale).
+    init(model: MLModel, outputSide side: Int) throws {
         self.model = model
-        let side = 1024
         let backing = try PixelBuffers.tryMake(width: side, height: 3 * side, format: kCVPixelFormatType_OneComponent16Half)
         options.outputBackings = ["output": MLMultiArray(pixelBuffer: backing, shape: [1, 3, side, side] as [NSNumber])]
     }

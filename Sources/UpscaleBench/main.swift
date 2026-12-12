@@ -11,8 +11,8 @@ struct Usage: Error, CustomStringConvertible {
 }
 
 let usageText = """
-usage: upscale-bench <video> [--model anime|low|medium|high] [--scale 2|4|off]
-                     [--frames off|double|60|120] [--units all|ane|gpu|cpu]
+usage: upscale-bench <video> [--model anime|anime-soft|general-low|general-medium|general-high]
+                     [--scale 2|4|off] [--frames off|double|60|120] [--units all|ane|gpu|cpu]
                      [--out <path>] [--max-seconds N]
        upscale-bench --make-clip <path> [--width 1280 --height 720 --seconds 30 --fps 24] [--on-twos]
 """
@@ -132,9 +132,10 @@ func parseUnits(_ s: String) throws -> MLComputeUnits {
 func parseModel(_ s: String) throws -> UpscaleModel {
     switch s {
     case "anime": .anime
-    case "low": .generalLow
-    case "medium": .generalMedium
-    case "high": .generalHigh
+    case "anime-soft": .animeSoft
+    case "general-low": .generalLow
+    case "general-medium": .generalMedium
+    case "general-high": .generalHigh
     default: throw Usage(description: "bad --model \(s)")
     }
 }

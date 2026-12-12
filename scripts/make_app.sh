@@ -18,7 +18,7 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 for pkg in Models/*.mlpackage; do
     xcrun coremlcompiler compile "$pkg" "$APP/Contents/Resources/Models/"
 done
-cp Models/LICENSE-Real-ESRGAN.txt "$APP/Contents/Resources/"
+cp Models/LICENSE-Real-ESRGAN.txt Models/LICENSE-Real-CUGAN.txt "$APP/Contents/Resources/"
 
 codesign --force --sign - --deep "$APP"
 codesign --verify --deep --strict "$APP"

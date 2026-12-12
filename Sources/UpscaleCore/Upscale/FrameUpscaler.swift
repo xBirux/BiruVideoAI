@@ -2,8 +2,8 @@ import CoreML
 import CoreVideo
 import Foundation
 
-/// Runs the ×4 model on one tile: `[1,3,256,256]` fp16 RGB 0…1 in,
-/// `[1,3,1024,1024]` out. Injectable so tests can fake the model.
+/// Runs the model on one tile: `[1,3,256,256]` fp16 RGB 0…1 in,
+/// `[1,3,256·s,256·s]` out for a ×s model. Injectable so tests can fake the model.
 public protocol TileRunner: Sendable {
     func run(_ tile: MLMultiArray) throws -> MLMultiArray
 }

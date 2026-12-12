@@ -4,7 +4,7 @@ import Observation
 import UpscaleCore
 
 extension ExportSettings {
-    /// Anime, 2×, frames unchanged, dedupe on, HEVC, Alta.
+    /// Anime (Real-CUGAN, native 2×), 2×, frames unchanged, dedupe on, HEVC, Alta.
     static let appDefaults = ExportSettings(model: .anime, scale: .x2, frameRate: .original,
                                             dedupe: true, codec: .hevc, quality: .high)
 }

@@ -9,7 +9,9 @@ struct Frame: @unchecked Sendable {
 
 /// Grabs single frames and upscales them with the real Core ML model, off the
 /// main actor. Keeps the last loaded upscaler so repeated previews with the
-/// same model and scale skip the model load.
+/// same model and scale skip the model load. The key is (model, scale), not the
+/// file: Anime and Anime (suave) are different models, and Anime loads a
+/// different file at 2× and 4×.
 actor PreviewRenderer {
     struct Result: Sendable {
         let before: Frame

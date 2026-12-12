@@ -1,18 +1,38 @@
 import CoreML
 import Foundation
 
-/// The Real-ESRGAN ×4 models shipped with the app.
+/// The upscaling models shipped with the app, as the user picks them.
 public enum UpscaleModel: String, CaseIterable, Sendable {
-    case anime, generalLow, generalMedium, generalHigh
+    /// Real-CUGAN conservative, native ×2 and ×4 ("Anime").
+    case anime
+    /// Real-ESRGAN AnimeVideo v3, ×4 ("Anime (suave)").
+    case animeSoft
+    /// Real-ESRGAN general v3, ×4, three denoise levels ("Vídeo real").
+    case generalLow, generalMedium, generalHigh
 
-    /// Base file name of the model (`<name>.mlpackage` / `<name>.mlmodelc`).
-    public var fileName: String {
+    /// The Core ML file (`<name>.mlpackage` / `<name>.mlmodelc`) used for an
+    /// output `scale` of 2 or 4, and that file's native scale. A ×4 file asked
+    /// for ×2 is Lanczos-downscaled by `CoreMLUpscaler`.
+    public func file(forScale scale: Int) -> (fileName: String, nativeScale: Int) {
         switch self {
-        case .anime: "AnimeV3"
-        case .generalLow: "GeneralV3Low"
-        case .generalMedium: "GeneralV3Medium"
-        case .generalHigh: "GeneralV3High"
+        case .anime: scale == 2 ? ("AnimeCUGAN2x", 2) : ("AnimeCUGAN4x", 4)
+        case .animeSoft: ("AnimeV3", 4)
+        case .generalLow: ("GeneralV3Low", 4)
+        case .generalMedium: ("GeneralV3Medium", 4)
+        case .generalHigh: ("GeneralV3High", 4)
         }
+    }
+
+    /// Every distinct model file the app can load, in `allCases` order.
+    public static var allModelFiles: [String] {
+        var names: [String] = []
+        for model in allCases {
+            for scale in [2, 4] {
+                let name = model.file(forScale: scale).fileName
+                if !names.contains(name) { names.append(name) }
+            }
+        }
+        return names
     }
 }
 
@@ -27,7 +47,7 @@ public enum ModelCatalogError: Error, CustomStringConvertible {
     }
 }
 
-/// Locates the compiled `.mlmodelc` for a model.
+/// Locates the compiled `.mlmodelc` for a model file.
 public enum ModelCatalog {
     /// Serialises dev-fallback compilation (tests load models in parallel).
     private static let compileLock = NSLock()
@@ -35,8 +55,8 @@ public enum ModelCatalog {
     /// Lookup order: app bundle `Resources/Models`, then `$IAU_MODELS_DIR`, then
     /// (development/tests) the repo's `Models/<Name>.mlpackage`, compiled once and
     /// cached in `$TMPDIR/IAUpscalingModels`.
-    public static func url(for model: UpscaleModel) throws -> URL {
-        let compiled = model.fileName + ".mlmodelc"
+    public static func url(fileName: String) throws -> URL {
+        let compiled = fileName + ".mlmodelc"
         var searched: [String] = []
         let fm = FileManager.default
 
@@ -50,11 +70,11 @@ public enum ModelCatalog {
             if fm.fileExists(atPath: url.path(percentEncoded: false)) { return url }
             searched.append(url.path(percentEncoded: false))
         }
-        if let package = repoPackage(named: model.fileName + ".mlpackage") {
+        if let package = repoPackage(named: fileName + ".mlpackage") {
             return try compileCached(package: package, as: compiled)
         }
-        searched.append("Models/\(model.fileName).mlpackage above \(#filePath)")
-        throw ModelCatalogError.notFound(model: model.fileName, searched: searched)
+        searched.append("Models/\(fileName).mlpackage above \(#filePath)")
+        throw ModelCatalogError.notFound(model: fileName, searched: searched)
     }
 
     /// Walks up from this source file looking for `Models/<name>`.

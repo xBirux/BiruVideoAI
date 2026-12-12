@@ -126,6 +126,35 @@ import Testing
         #expect(s.dedupe)  // back to Anime: on
     }
 
+    @Test func dedupeAcrossTheTwoAnimeModels() {
+        #expect(UpscaleModel.anime.defaultDedupe && UpscaleModel.animeSoft.defaultDedupe)
+        var s = Self.settings()  // anime, dedupe on
+        s.dedupe = false  // the user turns it off…
+        s.model = .animeSoft
+        s.applyModelDefaults(previous: .anime)
+        #expect(!s.dedupe)  // …and Anime → Anime (suave) keeps it off
+        s.dedupe = true
+        s.model = .anime
+        s.applyModelDefaults(previous: .animeSoft)
+        #expect(s.dedupe)  // Anime (suave) → Anime keeps it on
+        s.dedupe = false
+        s.model = .animeSoft
+        s.applyModelDefaults(previous: .anime)
+        s.model = .generalLow
+        s.applyModelDefaults(previous: .animeSoft)
+        #expect(!s.dedupe)  // Anime (suave) → Vídeo real: off
+        s.dedupe = true
+        s.model = .generalMedium
+        s.applyModelDefaults(previous: .generalLow)
+        s.model = .animeSoft
+        s.dedupe = false
+        s.applyModelDefaults(previous: .generalMedium)
+        #expect(s.dedupe)  // Vídeo real → Anime (suave): on
+        s.model = .generalHigh
+        s.applyModelDefaults(previous: .animeSoft)
+        #expect(!s.dedupe)  // and back to Vídeo real: off
+    }
+
     @Test func frameRateNotHigher() throws {
         #expect(throws: PlanError.frameRateNotHigher) {
             try Self.settings(fps: .fps60).plan(for: Self.input(640, 360, fps: 60))

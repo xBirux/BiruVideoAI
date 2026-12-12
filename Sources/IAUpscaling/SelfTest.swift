@@ -5,14 +5,14 @@ import UpscaleCore
 
 /// Hidden command-line diagnostics, run from `App.init()` before any UI.
 enum SelfTest {
-    /// `--check-models`: where each model is resolved from.
+    /// `--check-models`: where each model file is resolved from.
     static func checkModels() -> Never {
         var failed = false
-        for model in UpscaleModel.allCases {
+        for name in UpscaleModel.allModelFiles {
             do {
-                print("\(model.fileName): \(try ModelCatalog.url(for: model).path(percentEncoded: false))")
+                print("\(name): \(try ModelCatalog.url(fileName: name).path(percentEncoded: false))")
             } catch {
-                print("\(model.fileName): ERROR \(error)")
+                print("\(name): ERROR \(error)")
                 failed = true
             }
         }

@@ -2,8 +2,9 @@
 
 App nativa de macOS que mejora vídeos **en local, sin nube**:
 
-- **Reescala** con IA (2× o 4×) usando modelos Real-ESRGAN convertidos a Core ML
-  (uno para anime y uno para imagen real con tres niveles de reducción de ruido).
+- **Reescala** con IA (2× o 4×) usando modelos convertidos a Core ML: Real-CUGAN
+  para anime (2× y 4× nativos), Real-ESRGAN AnimeVideo v3 como anime "suave" y
+  Real-ESRGAN general para imagen real (tres niveles de reducción de ruido).
 - **Genera fotogramas intermedios** con la interpolación por IA de macOS para subir
   los FPS (×2, 60 fps o 120 fps), sin interpolar a través de los cambios de plano.
 - Detecta los fotogramas repetidos del anime ("a doses") para no reescalarlos dos
@@ -45,12 +46,17 @@ el script de conversión (necesita `uv`; ver `tools/README.md`).
 2. Elige un momento con el deslizador y pulsa **Generar vista** para comparar antes
    y después con el modelo y la escala elegidos.
 3. Ajustes:
-   - **Reescalado**: *Anime* o *Vídeo real* (con reducción de ruido Baja/Media/Alta),
-     escala 2×, 4× o No.
+   - **Reescalado**: modelo y escala (2×, 4× o No).
+     - *Anime* (por defecto): Real-CUGAN *conservative*, líneas más nítidas y limpias.
+       Usa un modelo 2× nativo para 2× y uno 4× nativo para 4×.
+     - *Anime (suave)*: Real-ESRGAN AnimeVideo v3, el modelo anime anterior. Útil
+       para fuentes con mucho ruido.
+     - *Vídeo real*: Real-ESRGAN general, con reducción de ruido Baja/Media/Alta.
    - **Fotogramas**: Desactivado, ×2, 60 fps o 120 fps (las opciones que no suben
      los FPS del vídeo aparecen desactivadas).
-   - **Detectar fotogramas repetidos**: activado por defecto con *Anime* y
-     desactivado con *Vídeo real* (se puede cambiar).
+   - **Detectar fotogramas repetidos**: activado por defecto con los dos modelos de
+     anime y desactivado con *Vídeo real* (se puede cambiar; pasar de *Anime* a
+     *Anime (suave)* o al revés conserva lo elegido).
    - **Salida**: HEVC o H.264 (H.264 hasta 4096×2304), calidad Media, Alta o Máxima.
    - La línea inferior muestra la resolución, los FPS y el tamaño estimado de la salida.
 4. **Exportar…** (⌘E) y elige el destino (`.mp4` o `.mov`). Se muestran el progreso,
@@ -66,8 +72,10 @@ el script de conversión (necesita `uv`; ver `tools/README.md`).
 - **Entrelazado**: el vídeo entrelazado no se desentrelaza (puede verse "peine"); se avisa.
 - **Salida máxima**: 8K (7680×4320).
 - **Velocidad**: depende sobre todo del Neural Engine. En un M4, un episodio de anime
-  de 24 min a 720p reescalado ×2 tarda unas 2 h 45 min (menos con fotogramas
-  repetidos). Las cifras completas están en [`docs/benchmarks.md`](docs/benchmarks.md).
+  de 24 min a 720p reescalado ×2 con *Anime (suave)* tarda unas 2 h 45 min (medido;
+  menos con fotogramas repetidos). Con *Anime* (Real-CUGAN) se estiman unas
+  2 h 30–2 h 40 min a ×2 y unas 3 h 30 min a ×4, a partir del tiempo por tesela.
+  Las cifras completas están en [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Herramientas para desarrollo
 
@@ -77,7 +85,7 @@ Se ejecutan sin abrir ventana y terminan con código 0 (bien) o 1 (error):
 
 ```sh
 APP=build/IAUpscaling.app/Contents/MacOS/IAUpscaling
-$APP --check-models                       # dónde encuentra cada modelo
+$APP --check-models                       # dónde encuentra cada archivo de modelo
 $APP --selftest-export entrada.mp4 salida.mp4 [--frames off|x2|60|120] [--scale 2|4|off]
 $APP --selftest-preview entrada.mp4 despues.png [--seconds S] [--scale 2|4|off]
 ```
@@ -91,11 +99,23 @@ swift run -c release upscale-bench --make-clip clip.mp4 --width 1280 --height 72
 swift run -c release upscale-bench clip.mp4 --model anime --scale 2 --frames double --units ane [--max-seconds 60]
 ```
 
+`--model`: `anime` (Real-CUGAN), `anime-soft` (AnimeVideo v3), `general-low`,
+`general-medium` o `general-high`.
+
 ## Licencias
 
 Los modelos de `Models/` (y los compilados dentro de la app) se han convertido a
-partir de los pesos de [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)
-(`realesr-animevideov3`, `realesr-general-x4v3`, `realesr-general-wdn-x4v3`),
-**Copyright (c) 2021, Xintao Wang**, distribuidos bajo la licencia **BSD-3-Clause**.
-El texto completo está en [`Models/LICENSE-Real-ESRGAN.txt`](Models/LICENSE-Real-ESRGAN.txt)
-y se copia en `IAUpscaling.app/Contents/Resources/`.
+partir de estos pesos:
+
+- `AnimeV3`, `GeneralV3Low`, `GeneralV3Medium`, `GeneralV3High`:
+  [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)
+  (`realesr-animevideov3`, `realesr-general-x4v3`, `realesr-general-wdn-x4v3`),
+  **Copyright (c) 2021, Xintao Wang**, licencia **BSD-3-Clause**. Texto completo en
+  [`Models/LICENSE-Real-ESRGAN.txt`](Models/LICENSE-Real-ESRGAN.txt).
+- `AnimeCUGAN2x`, `AnimeCUGAN4x`:
+  [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN)
+  (`up2x-latest-conservative`, `up4x-latest-conservative`), **Copyright (c) 2022
+  bilibili**, licencia **MIT**. Texto completo en
+  [`Models/LICENSE-Real-CUGAN.txt`](Models/LICENSE-Real-CUGAN.txt).
+
+Los dos textos de licencia se copian en `IAUpscaling.app/Contents/Resources/`.

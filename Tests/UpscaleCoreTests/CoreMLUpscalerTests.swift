@@ -3,19 +3,22 @@ import CoreVideo
 import Testing
 import UpscaleCore
 
-/// Nearest-neighbour ×4 stand-in for the model: [1,3,256,256] → [1,3,1024,1024] fp16.
+/// Nearest-neighbour ×`scale` stand-in for the model: [1,3,256,256] → [1,3,256·scale,256·scale] fp16.
 private struct NearestRunner: TileRunner {
+    var scale = 4
+
     func run(_ tile: MLMultiArray) throws -> MLMultiArray {
-        let out = try MLMultiArray(shape: [1, 3, 1024, 1024], dataType: .float16)
+        let side = 256 * scale
+        let out = try MLMultiArray(shape: [1, 3, side, side] as [NSNumber], dataType: .float16)
         let inStrides = tile.strides.map(\.intValue)
         let outStrides = out.strides.map(\.intValue)
         let src = tile.dataPointer.assumingMemoryBound(to: Float16.self)
         let dst = out.dataPointer.assumingMemoryBound(to: Float16.self)
         for c in 0..<3 {
-            for y in 0..<1024 {
-                for x in 0..<1024 {
+            for y in 0..<side {
+                for x in 0..<side {
                     dst[c * outStrides[1] + y * outStrides[2] + x * outStrides[3]] =
-                        src[c * inStrides[1] + (y / 4) * inStrides[2] + (x / 4) * inStrides[3]]
+                        src[c * inStrides[1] + (y / scale) * inStrides[2] + (x / scale) * inStrides[3]]
                 }
             }
         }
@@ -57,21 +60,24 @@ private func isRGhA(_ pb: CVPixelBuffer) -> Bool {
 }
 
 @Suite struct CoreMLUpscalerTests {
-    @Test func stitchedEqualsWholeImageWithNearestRunner() throws {
+    /// Native ×2 and ×4 models: the stitched tiles equal a whole-image nearest upscale.
+    @Test(arguments: [2, 4])
+    func stitchedEqualsWholeImageWithNearestRunner(scale: Int) throws {
         let (w, h) = (300, 170)
         var rng = SystemRandomNumberGenerator()
         let bytes = (0..<(w * h * 4)).map { _ in UInt8.random(in: 0...255, using: &rng) }
-        let upscaler = CoreMLUpscaler(runner: NearestRunner(), outputScale: 4)
+        let upscaler = CoreMLUpscaler(runner: NearestRunner(scale: scale), outputScale: scale, modelScale: scale)
+        #expect(upscaler.factor == scale && upscaler.modelScale == scale)
         let out = try upscaler.upscale(makeBGRA(width: w, height: h, bytes: bytes))
-        #expect(CVPixelBufferGetWidth(out) == w * 4)
-        #expect(CVPixelBufferGetHeight(out) == h * 4)
+        #expect(CVPixelBufferGetWidth(out) == w * scale)
+        #expect(CVPixelBufferGetHeight(out) == h * scale)
         #expect(isRGhA(out))
         let rgba = readRGBA(out)
         var maxDiff: Float = 0
-        for y in 0..<(h * 4) {
-            for x in 0..<(w * 4) {
-                let s = ((y / 4) * w + x / 4) * 4  // BGRA
-                let o = (y * w * 4 + x) * 4  // RGBA
+        for y in 0..<(h * scale) {
+            for x in 0..<(w * scale) {
+                let s = ((y / scale) * w + x / scale) * 4  // BGRA
+                let o = (y * w * scale + x) * 4  // RGBA
                 let expected: [Float] = [Float(bytes[s + 2]) / 255, Float(bytes[s + 1]) / 255,
                                          Float(bytes[s]) / 255, 1]
                 for c in 0..<4 { maxDiff = max(maxDiff, abs(rgba[o + c] - expected[c])) }
@@ -80,25 +86,82 @@ private func isRGhA(_ pb: CVPixelBuffer) -> Bool {
         #expect(maxDiff < 1 / 255)
     }
 
-    @Test func outputSizeAndFormat() throws {
+    /// A ×4 model asked for ×2 goes through the ×4 intermediate and a Lanczos
+    /// downscale: 8×8 blocks of flat colour keep their colour away from block edges.
+    @Test func x4ModelAtX2DownscalesTheX4Result() throws {
+        let (w, h, block) = (300, 170, 8)
+        var rng = SystemRandomNumberGenerator()
+        let (bw, bh) = ((w + block - 1) / block, (h + block - 1) / block)
+        let colours = (0..<(bw * bh * 3)).map { _ in UInt8.random(in: 0...255, using: &rng) }
+        var bytes = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let b = ((y / block) * bw + x / block) * 3, p = (y * w + x) * 4
+                bytes[p] = colours[b + 2]; bytes[p + 1] = colours[b + 1]; bytes[p + 2] = colours[b]  // B G R
+            }
+        }
+        let upscaler = CoreMLUpscaler(runner: NearestRunner(scale: 4), outputScale: 2, modelScale: 4)
+        #expect(upscaler.factor == 2 && upscaler.modelScale == 4)
+        let out = try upscaler.upscale(makeBGRA(width: w, height: h, bytes: bytes))
+        #expect(CVPixelBufferGetWidth(out) == w * 2)
+        #expect(CVPixelBufferGetHeight(out) == h * 2)
+        #expect(isRGhA(out))
+        let rgba = readRGBA(out)
+        var maxDiff: Float = 0, checked = 0
+        let side = block * 2  // a block at ×2
+        for by in 0..<(h / block) {
+            for bx in 0..<(w / block) {
+                let b = (by * bw + bx) * 3
+                let expected: [Float] = [Float(colours[b]) / 255, Float(colours[b + 1]) / 255,
+                                         Float(colours[b + 2]) / 255, 1]
+                // The 4×4 centre of the 16×16 block: farther than the Lanczos support from any edge.
+                for y in (by * side + 6)..<(by * side + 10) {
+                    for x in (bx * side + 6)..<(bx * side + 10) {
+                        let o = (y * w * 2 + x) * 4
+                        for c in 0..<4 { maxDiff = max(maxDiff, abs(rgba[o + c] - expected[c])) }
+                        checked += 1
+                    }
+                }
+            }
+        }
+        #expect(checked == (w / block) * (h / block) * 16)
+        #expect(maxDiff < 1.5 / 255)
+    }
+
+    /// A runner whose output is not 256·modelScale is reported, not mis-stitched.
+    @Test func runnerOutputMustMatchModelScale() throws {
+        let src = makeBGRA(width: 40, height: 30, bytes: [UInt8](repeating: 90, count: 40 * 30 * 4))
+        let upscaler = CoreMLUpscaler(runner: NearestRunner(scale: 4), outputScale: 2, modelScale: 2)
+        #expect(throws: UpscalerError.self) { try upscaler.upscale(src) }
+    }
+
+    /// Real models: `.anime` is Real-CUGAN with native ×2 and ×4 files; `.animeSoft`
+    /// (AnimeV3) and the general models are ×4 and reach ×2 through Lanczos.
+    @Test(arguments: [(UpscaleModel.anime, 2, 4), (.animeSoft, 4, 4), (.generalMedium, 4, 4)])
+    func outputSizeAndFormat(model: UpscaleModel, modelScaleAtX2: Int, modelScaleAtX4: Int) throws {
         let (w, h) = (853, 480)
         let src = makeBGRA(width: w, height: h, bytes: [UInt8](repeating: 100, count: w * h * 4))
-        let x4 = try CoreMLUpscaler(model: .anime, outputScale: 4).upscale(src)
+        let up4 = try CoreMLUpscaler(model: model, outputScale: 4)
+        #expect(up4.factor == 4 && up4.modelScale == modelScaleAtX4)
+        let x4 = try up4.upscale(src)
         #expect(CVPixelBufferGetWidth(x4) == 3412)
         #expect(CVPixelBufferGetHeight(x4) == 1920)
         #expect(isRGhA(x4))
-        let x2 = try CoreMLUpscaler(model: .anime, outputScale: 2).upscale(src)
+        let up2 = try CoreMLUpscaler(model: model, outputScale: 2)
+        #expect(up2.factor == 2 && up2.modelScale == modelScaleAtX2)
+        let x2 = try up2.upscale(src)
         #expect(CVPixelBufferGetWidth(x2) == 1706)
         #expect(CVPixelBufferGetHeight(x2) == 960)
         #expect(isRGhA(x2))
     }
 
-    @Test(arguments: UpscaleModel.allCases)
-    func realModelKeepsFlatColor(model: UpscaleModel) throws {
+    @Test(arguments: UpscaleModel.allCases, [2, 4])
+    func realModelKeepsFlatColor(model: UpscaleModel, scale: Int) throws {
         let grey: UInt8 = 128
         let src = makeBGRA(width: 256, height: 256,
                            bytes: (0..<(256 * 256 * 4)).map { $0 % 4 == 3 ? 255 : grey })
-        let out = try CoreMLUpscaler(model: model, outputScale: 4).upscale(src)
+        let out = try CoreMLUpscaler(model: model, outputScale: scale).upscale(src)
+        #expect(CVPixelBufferGetWidth(out) == 256 * scale && CVPixelBufferGetHeight(out) == 256 * scale)
         let rgba = readRGBA(out)
         var sum: [Float] = [0, 0, 0]
         for p in 0..<(rgba.count / 4) {
