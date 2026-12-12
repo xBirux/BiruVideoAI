@@ -57,13 +57,49 @@ import Testing
     }
 
     @Test func smallLocalChangeIsUnique() {
+        // A ~10×6 px mouth flap at 720p.
         var a = FrameAnalyzer()
         _ = a.classify(Self.frame(pixel: Self.gradient))
         let patched = Self.frame { x, y in
-            (600..<640).contains(x) && (300..<320).contains(y)
+            (615..<625).contains(x) && (297..<303).contains(y)
                 ? UInt8(Int(Self.gradient(x, y)) + 80) : Self.gradient(x, y)
         }
         #expect(a.classify(patched) == .unique)
+    }
+
+    @Test func slowFadeAccumulatesIntoUniqueFrames() {
+        // +1.5 luma per frame: below the repeat threshold frame to frame, but
+        // the change against the last unique frame keeps growing.
+        var a = FrameAnalyzer()
+        var kinds: [FrameKind] = []
+        for i in 0..<30 {
+            let offset = Int((1.5 * Double(i)).rounded())
+            kinds.append(a.classify(Self.frame { x, y in UInt8(Int(Self.gradient(x, y)) + offset) }))
+        }
+        #expect(!kinds.contains(.cut))
+        #expect(kinds.filter { $0 == .unique }.count >= 10)
+        // Never more than two duplicates in a row (≥ 3.0 accumulated after 2 frames).
+        var run = 0
+        for kind in kinds {
+            run = kind == .duplicate ? run + 1 : 0
+            #expect(run <= 2)
+        }
+    }
+
+    @Test func duplicateDoesNotMoveTheRepeatReference() {
+        var a = FrameAnalyzer()
+        _ = a.classify(Self.frame(pixel: Self.gradient))
+        #expect(a.classify(Self.frame { x, y in Self.gradient(x, y) + 2 }) == .duplicate)
+        // +4 against the last unique frame (+2 against the previous one).
+        #expect(a.classify(Self.frame { x, y in Self.gradient(x, y) + 4 }) == .unique)
+    }
+
+    @Test func moderateGlobalChangeIsCut() {
+        // Between the old (35) and current (25) cut thresholds.
+        var a = FrameAnalyzer()
+        #expect(a.cutThreshold == 25 && a.repeatThreshold == 3)
+        _ = a.classify(Self.frame(pixel: Self.gradient))
+        #expect(a.classify(Self.frame { x, y in Self.gradient(x, y) + 30 }) == .cut)
     }
 
     @Test func differentShotIsCut() {

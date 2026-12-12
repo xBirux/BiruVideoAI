@@ -12,10 +12,18 @@ public enum FrameKind: Equatable, Sendable {
     case cut
 }
 
-/// Classifies BGRA 8-bit source frames against the previous one using a
-/// 128 px wide Rec.709 luma thumbnail. Reuses its buffers across calls.
+/// Classifies BGRA 8-bit source frames using a 256 px wide Rec.709 luma
+/// thumbnail. Reuses its buffers across calls.
+///
+/// Two references are kept:
+/// - the cut test (whole-thumbnail mean abs diff > `cutThreshold`) compares
+///   against the immediately previous frame;
+/// - the repeat test (every 8×8 block's mean abs diff < `repeatThreshold`)
+///   compares against the last *non-duplicate* frame, so slow fades and pans
+///   that change less than the threshold per frame still accumulate into a
+///   `.unique` frame instead of freezing the picture.
 public struct FrameAnalyzer: Sendable {
-    static let thumbWidth = 128
+    static let thumbWidth = 256
     static let blockSize = 8
 
     public let repeatThreshold: Double
@@ -23,12 +31,15 @@ public struct FrameAnalyzer: Sendable {
 
     private var sourceSize = (width: 0, height: 0)
     private var thumbHeight = 0
-    private var scaled: [UInt8] = []      // 128 x thumbHeight BGRA
+    private var scaled: [UInt8] = []      // thumbWidth x thumbHeight BGRA
     private var current: [Float] = []     // luma
+    /// The immediately previous frame (cut test).
     private var previous: [Float] = []
+    /// The last unique/cut frame (repeat test).
+    private var reference: [Float] = []
     private var hasPrevious = false
 
-    public init(repeatThreshold: Double = 3.0, cutThreshold: Double = 35.0) {
+    public init(repeatThreshold: Double = 3.0, cutThreshold: Double = 25.0) {
         self.repeatThreshold = repeatThreshold
         self.cutThreshold = cutThreshold
     }
@@ -40,17 +51,27 @@ public struct FrameAnalyzer: Sendable {
             sourceSize = (w, h)
             thumbHeight = max(1, Int((Double(Self.thumbWidth) * Double(h) / Double(w)).rounded()))
             scaled = [UInt8](repeating: 0, count: Self.thumbWidth * thumbHeight * 4)
-            current = [Float](repeating: 0, count: Self.thumbWidth * thumbHeight)
-            previous = current
+            // Separate storage for each, so in-place writes never copy.
+            let count = Self.thumbWidth * thumbHeight
+            current = [Float](repeating: 0, count: count)
+            previous = [Float](repeating: 0, count: count)
+            reference = [Float](repeating: 0, count: count)
         }
         makeThumbnail(bgra)
-        defer { swap(&current, &previous); hasPrevious = true }
+        let kind = classifyCurrent(sizeChanged: sizeChanged)
+        // The repeat reference only moves on frames that are not duplicates
+        // (copied in place: the three buffers never share storage).
+        if kind != .duplicate { reference.withUnsafeMutableBufferPointer { _ = $0.update(fromContentsOf: current) } }
+        swap(&current, &previous)
+        hasPrevious = true
+        return kind
+    }
 
+    private func classifyCurrent(sizeChanged: Bool) -> FrameKind {
         guard hasPrevious else { return .unique }
         if sizeChanged { return .cut }
-        let (maxBlock, mean) = diffs()
-        if mean > cutThreshold { return .cut }
-        return maxBlock < repeatThreshold ? .duplicate : .unique
+        if diffs(against: previous).mean > cutThreshold { return .cut }
+        return diffs(against: reference).maxBlock < repeatThreshold ? .duplicate : .unique
     }
 
     /// Downscales to the thumbnail and converts to Rec.709 luma into `current`.
@@ -71,8 +92,8 @@ public struct FrameAnalyzer: Sendable {
     }
 
     /// (largest per-8×8-block mean abs diff, whole-thumbnail mean abs diff)
-    /// between `current` and `previous`. Edge blocks use their actual size.
-    func diffs() -> (maxBlock: Double, mean: Double) {
+    /// between `current` and `other`. Edge blocks use their actual size.
+    func diffs(against other: [Float]) -> (maxBlock: Double, mean: Double) {
         let tw = Self.thumbWidth, th = thumbHeight, bs = Self.blockSize
         var maxBlock = 0.0, total = 0.0
         var by = 0
@@ -84,7 +105,7 @@ public struct FrameAnalyzer: Sendable {
                 var sum: Float = 0
                 for y in by..<(by + bh) {
                     for x in bx..<(bx + bw) {
-                        sum += abs(current[y * tw + x] - previous[y * tw + x])
+                        sum += abs(current[y * tw + x] - other[y * tw + x])
                     }
                 }
                 total += Double(sum)
