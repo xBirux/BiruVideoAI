@@ -1,0 +1,8 @@
+.build/
+build/
+tools/.venv/
+tools/weights/
+*.partial.*
+.DS_Store
+.superpowers/
+.swiftpm/
