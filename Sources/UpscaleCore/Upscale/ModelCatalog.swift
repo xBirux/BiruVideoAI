@@ -52,9 +52,9 @@ public enum ModelCatalog {
     /// Serialises dev-fallback compilation (tests load models in parallel).
     private static let compileLock = NSLock()
 
-    /// Lookup order: app bundle `Resources/Models`, then `$BIRU_MODELS_DIR`, then
-    /// (development/tests) the repo's `Models/<Name>.mlpackage`, compiled once and
-    /// cached in `$TMPDIR/BiruVideoAIModels`.
+    /// Lookup order: app bundle `Resources/Models`, then `$BIRU_MODELS_DIR`, then a
+    /// checkout's `Models/<Name>.mlpackage` (see below), compiled once and cached in
+    /// `$TMPDIR/BiruVideoAIModels`.
     public static func url(fileName: String) throws -> URL {
         let compiled = fileName + ".mlmodelc"
         var searched: [String] = []
@@ -70,11 +70,21 @@ public enum ModelCatalog {
             if fm.fileExists(atPath: url.path(percentEncoded: false)) { return url }
             searched.append(url.path(percentEncoded: false))
         }
-        #if DEBUG
-        if let package = repoPackage(named: fileName + ".mlpackage") {
-            return try compileCached(package: package, as: compiled)
+        // A checkout's `Models/`: from the working directory (`swift run upscale-bench`
+        // in the repo, also in release builds), or in debug builds and tests from this
+        // source file's location.
+        let package = fileName + ".mlpackage"
+        let workingCopy = URL(filePath: fm.currentDirectoryPath, directoryHint: .isDirectory)
+            .appending(path: "Models").appending(path: package)
+        if fm.fileExists(atPath: workingCopy.path(percentEncoded: false)) {
+            return try compileCached(package: workingCopy, as: compiled)
         }
-        searched.append("Models/\(fileName).mlpackage above \(#filePath)")
+        searched.append(workingCopy.path(percentEncoded: false))
+        #if DEBUG
+        if let found = repoPackage(named: package) {
+            return try compileCached(package: found, as: compiled)
+        }
+        searched.append("Models/\(package) above \(#filePath)")
         #endif
         throw ModelCatalogError.notFound(model: fileName, searched: searched)
     }
@@ -95,6 +105,7 @@ public enum ModelCatalog {
         }
         return nil
     }
+    #endif
 
     private static func compileCached(package: URL, as compiled: String) throws -> URL {
         compileLock.lock()
@@ -113,5 +124,4 @@ public enum ModelCatalog {
         }
         return cached
     }
-    #endif
 }

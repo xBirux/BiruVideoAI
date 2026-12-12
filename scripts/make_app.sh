@@ -38,10 +38,15 @@ done
 strip -S "$APP/Contents/MacOS/BiruVideoAI"
 
 cp Models/LICENSE-Real-ESRGAN.txt Models/LICENSE-Real-CUGAN.txt "$APP/Contents/Resources/"
-if LC_ALL=C grep -rlaF "$HOME/" "$APP" >&2; then
-    echo "error: the files above contain a path under \$HOME" >&2
-    exit 1
-fi
+# $HOME, and the checkout itself when it lives elsewhere (another volume, CI).
+for leak in "$HOME/" "$(pwd)/"; do
+    LC_ALL=C grep -rlaF "$leak" "$APP" >&2 && status=0 || status=$?
+    case $status in
+        0) echo "error: the files above contain the path $leak" >&2; exit 1 ;;
+        1) ;;
+        *) echo "error: could not scan $APP for local paths" >&2; exit 1 ;;
+    esac
+done
 
 codesign --force --sign - --deep "$APP"
 codesign --verify --deep --strict "$APP"

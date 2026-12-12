@@ -65,6 +65,10 @@ func difference(_ a: CGImage, _ b: CGImage) -> Double {
 }
 
 let source = try await frame(args[1], at: tSource)
+guard crop[0] >= 0, crop[1] >= 0, crop[2] > 0, crop[3] > 0,
+      crop[0] + crop[2] <= Double(source.width), crop[1] + crop[3] <= Double(source.height) else {
+    fail("el recorte \(crop.map { Int($0) }) se sale del fotograma de \(source.width)×\(source.height)")
+}
 let fps = try await AVURLAsset(url: URL(filePath: args[2])).loadTracks(withMediaType: .video).first?
     .load(.nominalFrameRate) ?? 24
 var candidates: [(offset: Int, image: CGImage, error: Double)] = []
@@ -87,10 +91,6 @@ if let second = candidates.filter({ $0.offset != best.offset }).map(\.error).min
     print("aviso: la escena apenas se mueve; el fotograma elegido no se distingue bien de sus vecinos")
 }
 
-guard crop[0] >= 0, crop[1] >= 0, crop[2] > 0, crop[3] > 0,
-      crop[0] + crop[2] <= Double(source.width), crop[1] + crop[3] <= Double(source.height) else {
-    fail("el recorte \(crop.map { Int($0) }) se sale del fotograma de \(source.width)×\(source.height)")
-}
 let scale = Double(best.image.width) / Double(source.width)
 let sourceSize = CGSize(width: source.width, height: source.height)
 let after = CIImage(cgImage: best.image)

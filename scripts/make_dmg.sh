@@ -32,8 +32,9 @@ PY="$ROOT/tools/.venv/bin/python"
 [ -d "$APP" ] || { echo "error: no existe $APP; ejecuta primero 'make app'." >&2; exit 1; }
 VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
 SHORT="${VERSION%.0}"
-OUT_DIR="${OUT_DIR:-$ROOT/build}"  # tests write elsewhere so they never touch real DMGs
-BASE="$OUT_DIR/BiruVideoAI-$SHORT"
+DMG_OUT_DIR="${DMG_OUT_DIR:-$ROOT/build}"  # tests write elsewhere so they never touch real DMGs
+mkdir -p "$DMG_OUT_DIR"
+BASE="$DMG_OUT_DIR/BiruVideoAI-$SHORT"
 
 # 1. dmgbuild in the project venv.
 if ! "$PY" -c "import dmgbuild" 2>/dev/null; then

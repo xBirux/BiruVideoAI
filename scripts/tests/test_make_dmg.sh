@@ -52,7 +52,7 @@ run_case() { # name identities history submit expect_exit expect_dmg expect_text
     local name="$1" d; d="$(mktemp -d -t biru-dmg-test)"
     make_shims "$d" "$2" "$3" "$4"
     mkdir -p "$d/out"
-    local out; out="$(PATH="$d:$PATH" OUT_DIR="$d/out" "$ROOT/scripts/make_dmg.sh" 2>&1)"; local code=$?
+    local out; out="$(PATH="$d:$PATH" DMG_OUT_DIR="$d/out" "$ROOT/scripts/make_dmg.sh" 2>&1)"; local code=$?
     local ok=1
     if [ "$5" = 0 ] && [ $code -ne 0 ]; then ok=0; fi
     if [ "$5" = 1 ] && [ $code -eq 0 ]; then ok=0; fi
