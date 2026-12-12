@@ -1,4 +1,4 @@
-.PHONY: build test models app dmg dmg-test
+.PHONY: build test models app dmg dmg-test readme-images
 
 build:
 	swift build
@@ -20,3 +20,7 @@ dmg: app
 # Signing/notarization branches of make_dmg.sh, with security/codesign/xcrun shimmed.
 dmg-test: app
 	scripts/tests/test_make_dmg.sh
+
+# README pictures in docs/images/ from a video: make readme-images VIDEO=<vídeo>
+readme-images: app
+	scripts/readme_images.sh "$(VIDEO)"
