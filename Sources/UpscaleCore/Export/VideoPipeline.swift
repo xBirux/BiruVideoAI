@@ -6,7 +6,8 @@ import VideoToolbox
 
 /// Export progress, reported at most ~10 times per second.
 public struct ExportProgress: Equatable, Sendable {
-    /// Last written output PTS / input duration, in 0…1.
+    /// Last written output PTS / exported duration (the range's, or the
+    /// input's), in 0…1.
     public let fraction: Double
     /// Output frames written per wall-clock second (≈2 s moving average).
     public let framesPerSecond: Double
@@ -24,6 +25,7 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
     case alreadyRunning
     case noVideoTrack
     case noFrames
+    case emptyRange
     case upscalerFactor(expected: Int, got: Int)
     case frameSize(expected: (width: Int, height: Int), got: (width: Int, height: Int))
     /// The decoder delivers frames of another size than the track declares.
@@ -37,6 +39,7 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
         case .alreadyRunning: "La exportación ya está en marcha."
         case .noVideoTrack: "El archivo no contiene pista de vídeo."
         case .noFrames: "El vídeo no contiene fotogramas."
+        case .emptyRange: "El tramo elegido queda fuera del vídeo."
         case .reading(let detail): "No se pudo leer el vídeo: \(detail)"
         case .writing(let detail): "No se pudo escribir el archivo: \(detail)"
         case let .decodedSize(expected, got):
@@ -51,6 +54,7 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
         case .alreadyRunning: "export already running"
         case .noVideoTrack: "no video track"
         case .noFrames: "no video frames"
+        case .emptyRange: "empty time range"
         case let .upscalerFactor(expected, got): "upscaler factor \(got), settings need \(expected)"
         case let .frameSize(expected, got):
             "frame \(got.width)x\(got.height) smaller than output \(expected.width)x\(expected.height)"
@@ -74,10 +78,19 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
 /// writer can interleave audio and video. The file is written to
 /// `<name>.partial.<ext>` next to the destination and moved there on success;
 /// on error or cancellation it is deleted.
+///
+/// With a `range`, only that part of the source is exported: the video and
+/// audio readers read the range, every timestamp is rebased so the output
+/// starts at 0 (the scheduler and analyzer only ever see rebased times), and
+/// progress is measured against the range's duration.
 public actor VideoPipeline {
     public let input: InputInfo
     public let settings: ExportSettings
     public let destination: URL
+    /// The source time range to export, clamped to `[0, input.duration]`;
+    /// `nil` exports the whole input. An empty range fails `run` with
+    /// `PipelineError.emptyRange`.
+    public nonisolated let range: CMTimeRange?
     private let upscaler: (any FrameUpscaler)?
     private let interpolator: (any FrameInterpolator)?
     private var isRunning = false
@@ -94,14 +107,27 @@ public actor VideoPipeline {
     static let channelCapacity = 3
 
     /// `upscaler` / `interpolator` default to the real engines (Core ML model or
-    /// passthrough for scale `.off`; Apple ML frame interpolation).
-    public init(input: InputInfo, settings: ExportSettings, destination: URL,
+    /// passthrough for scale `.off`; Apple ML frame interpolation). `range`
+    /// limits the export to part of the source (clamped to the input).
+    public init(input: InputInfo, settings: ExportSettings, destination: URL, range: CMTimeRange? = nil,
                 upscaler: (any FrameUpscaler)? = nil, interpolator: (any FrameInterpolator)? = nil) {
+        self.range = range.map { Self.clamp($0, to: input.duration) }
         self.input = input
         self.settings = settings
         self.destination = destination
         self.upscaler = upscaler
         self.interpolator = interpolator
+    }
+
+    /// `range` ∩ `[0, duration]`; an empty range when they do not overlap.
+    static func clamp(_ range: CMTimeRange, to duration: CMTime) -> CMTimeRange {
+        let whole = CMTimeRange(start: .zero, duration: duration)
+        guard range.isValid, whole.isValid else { return CMTimeRange(start: .zero, duration: .zero) }
+        return CMTimeRangeGetIntersection(range, otherRange: whole)
+    }
+
+    static func isEmpty(_ range: CMTimeRange) -> Bool {
+        !(range.isValid && range.duration.isNumeric && range.duration > .zero)
     }
 
     /// Tests only: take the AAC re-encode path for every audio track.
@@ -128,11 +154,12 @@ public actor VideoPipeline {
         warnings = []
         do {
             try Task.checkCancellation()
+            if let range, Self.isEmpty(range) { throw PipelineError.emptyRange }
             let plan = try settings.plan(for: input)
             try? fm.removeItem(at: temp)
             let skippedAudio = try await Self.export(
-                input: input, settings: settings, plan: plan, fileType: Self.fileType(for: destination), to: temp,
-                upscaler: upscaler, interpolator: interpolator,
+                input: input, settings: settings, plan: plan, range: range, fileType: Self.fileType(for: destination),
+                to: temp, upscaler: upscaler, interpolator: interpolator,
                 audioPassthrough: audioPassthrough, progress: progress)
             try Task.checkCancellation()
             if fm.fileExists(atPath: destination.path(percentEncoded: false)) {
@@ -159,8 +186,8 @@ public actor VideoPipeline {
     // MARK: - Export (nonisolated: pixel buffers and AV objects stay in this task)
 
     /// Returns the number of audio tracks left out (they could not be converted).
-    private static func export(input: InputInfo, settings: ExportSettings, plan: OutputPlan, fileType: AVFileType,
-                               to url: URL, upscaler injectedUpscaler: (any FrameUpscaler)?,
+    private static func export(input: InputInfo, settings: ExportSettings, plan: OutputPlan, range: CMTimeRange?,
+                               fileType: AVFileType, to url: URL, upscaler injectedUpscaler: (any FrameUpscaler)?,
                                interpolator injectedInterpolator: (any FrameInterpolator)?, audioPassthrough: Bool,
                                progress: (ExportProgress) -> Void) async throws -> Int {
         let asset = AVURLAsset(url: input.url)
@@ -204,6 +231,14 @@ public actor VideoPipeline {
         videoInput.expectsMediaDataInRealTime = false
         videoInput.transform = input.transform
         let sourceTimeScale = try await videoTrack.load(.naturalTimeScale)
+        // The range in the track's timescale, so rebased source PTS stay exact.
+        let window = try range.map { try snap($0, to: sourceTimeScale) }
+        if let window { reader.timeRange = window }
+        // What is exported, from 0: the range, or the whole input.
+        let duration = window?.duration ?? input.duration
+        // A range that stops before the input's end cuts the last frame there;
+        // otherwise the last frame lasts its own duration (as for the whole input).
+        let cutsEnd = window.map { $0.end < input.duration } ?? false
         if let timescale = mediaTimeScale(source: sourceTimeScale, output: scheduler.outputFrameDuration) {
             videoInput.mediaTimeScale = timescale
         }
@@ -222,7 +257,7 @@ public actor VideoPipeline {
             // later throw (or cancellation) must cancel them in the `catch`.
             for track in audioTracks {
                 if let job = try await AudioJob.make(track: track, asset: asset, writer: writer,
-                                                     passthrough: audioPassthrough) {
+                                                     passthrough: audioPassthrough, timeRange: window) {
                     audioJobs.append(job)
                 } else {
                     skippedAudio += 1
@@ -239,12 +274,12 @@ public actor VideoPipeline {
             writer.startSession(atSourceTime: .zero)
 
             let sink = VideoSink(writer: writer, input: videoInput, adaptor: adaptor, plan: plan,
-                                 duration: input.duration)
+                                 duration: duration)
             let endPTS = try await stream(
                 reader: Unchecked(reader), output: Unchecked(videoOutput), audio: audioJobs.map(Unchecked.init),
                 writer: Unchecked(writer), upscaler: upscaler, scheduler: scheduler, interpolator: interpolator,
                 fallbackFrameDuration: input.frameDuration, codedSize: (input.width, input.height),
-                assetDuration: input.duration, sink: sink,
+                window: window, duration: duration, cutsEnd: cutsEnd, sink: sink,
                 progress: progress)
             try Task.checkCancellation()
             writer.endSession(atSourceTime: endPTS)
@@ -267,7 +302,8 @@ public actor VideoPipeline {
                                audio: [Unchecked<AudioJob>], writer: Unchecked<AVAssetWriter>,
                                upscaler: any FrameUpscaler, scheduler: FrameScheduler,
                                interpolator: (any FrameInterpolator)?, fallbackFrameDuration: CMTime,
-                               codedSize: (width: Int, height: Int), assetDuration: CMTime, sink: VideoSink,
+                               codedSize: (width: Int, height: Int), window: CMTimeRange?, duration: CMTime,
+                               cutsEnd: Bool, sink: VideoSink,
                                progress: (ExportProgress) -> Void) async throws -> CMTime {
         let decoded = BoundedChannel<StageFrame>(capacity: channelCapacity)
         let upscaled = BoundedChannel<StageFrame>(capacity: channelCapacity)
@@ -280,7 +316,8 @@ public actor VideoPipeline {
             }
             group.addTask {
                 try await decodeStage(reader: reader, output: output, dedupe: dedupe,
-                                      fallbackDuration: fallbackFrameDuration, codedSize: codedSize, into: decoded)
+                                      fallbackDuration: fallbackFrameDuration, codedSize: codedSize, window: window,
+                                      into: decoded)
             }
             group.addTask {
                 try await upscaleStage(from: decoded, into: upscaled, upscaler: upscaler)
@@ -290,7 +327,7 @@ public actor VideoPipeline {
             }
             var scheduler = scheduler
             let end = try await writeStage(from: upscaled, scheduler: &scheduler, interpolator: interpolator,
-                                           assetDuration: assetDuration, sink: sink, progress: progress)
+                                           duration: duration, cutsEnd: cutsEnd, sink: sink, progress: progress)
             try await group.waitForAll()
             return end
         }
@@ -300,10 +337,10 @@ public actor VideoPipeline {
 
     private static func decodeStage(reader: Unchecked<AVAssetReader>, output: Unchecked<AVAssetReaderTrackOutput>,
                                     dedupe: Bool, fallbackDuration: CMTime, codedSize: (width: Int, height: Int),
-                                    into channel: BoundedChannel<StageFrame>) async throws {
+                                    window: CMTimeRange?, into channel: BoundedChannel<StageFrame>) async throws {
         do {
             let decoder = Decoder(output: output.value, dedupe: dedupe, fallbackDuration: fallbackDuration,
-                                  codedSize: codedSize)
+                                  codedSize: codedSize, window: window)
             let queue = BlockingQueue(label: "VideoPipeline.decode")
             while let frame = try await queue.run({ try decoder.next() }) {
                 try Task.checkCancellation()
@@ -342,7 +379,7 @@ public actor VideoPipeline {
     // MARK: Stage 3: schedule, interpolate, encode (caller's task)
 
     private static func writeStage(from frames: BoundedChannel<StageFrame>, scheduler: inout FrameScheduler,
-                                   interpolator: (any FrameInterpolator)?, assetDuration: CMTime,
+                                   interpolator: (any FrameInterpolator)?, duration: CMTime, cutsEnd: Bool,
                                    sink: VideoSink, progress: (ExportProgress) -> Void) async throws -> CMTime {
         // Upscaled unique frames the scheduler may still reference, by source index.
         var store: [Int: CVPixelBuffer] = [:]
@@ -398,7 +435,9 @@ public actor VideoPipeline {
             lastEnd = frame.source.pts + frame.duration
         }
         guard let lastEnd else { throw PipelineError.noFrames }
-        let end = assetDuration.isNumeric ? max(lastEnd, assetDuration) : lastEnd
+        // The exported duration, or later if the last frame lasts past it
+        // (unless a range cuts it at its end).
+        let end = !duration.isNumeric ? lastEnd : cutsEnd ? duration : max(lastEnd, duration)
         try await emit(scheduler.finish(endPTS: end))
         sink.input.markAsFinished()
         return end
@@ -414,9 +453,10 @@ public actor VideoPipeline {
         do {
             while true {
                 try await waitUntilReady(job.input, writer: writer.value, abort: abort)
-                guard let sample = try await queue.run({ Unchecked(output.value.copyNextSampleBuffer()) }).value else {
+                guard var sample = try await queue.run({ Unchecked(output.value.copyNextSampleBuffer()) }).value else {
                     break
                 }
+                if job.offset != .zero { sample = try retimed(sample, by: job.offset) }
                 guard job.input.append(sample) else { throw PipelineError.writing(describe(writer.value.error)) }
             }
             if job.reader.status == .failed { throw PipelineError.reading(describe(job.reader.error)) }
@@ -428,6 +468,40 @@ public actor VideoPipeline {
     }
 
     // MARK: Helpers
+
+    /// `range` with its start and end in `timescale` (rounded to the nearest
+    /// tick); throws `emptyRange` if nothing is left.
+    static func snap(_ range: CMTimeRange, to timescale: CMTimeScale) throws -> CMTimeRange {
+        guard timescale > 0 else { return range }
+        let start = CMTimeConvertScale(range.start, timescale: timescale, method: .roundHalfAwayFromZero)
+        let end = CMTimeConvertScale(range.end, timescale: timescale, method: .roundHalfAwayFromZero)
+        let snapped = CMTimeRange(start: start, end: end)
+        if isEmpty(snapped) { throw PipelineError.emptyRange }
+        return snapped
+    }
+
+    /// A copy of `sample` with every timestamp moved back by `offset` (range
+    /// exports: passthrough and decoded audio alike).
+    ///
+    /// Passthrough AAC buffers are stamped in the media timeline (movie time +
+    /// encoder priming) and carry the movie time where their untrimmed audio
+    /// plays as an explicit *output* PTS, with `TrimDurationAtStart` on the
+    /// first one. The timing copy drops that explicit output PTS (the writer
+    /// would then fall back to PTS + trim: one priming late), so it is set again.
+    static func retimed(_ sample: CMSampleBuffer, by offset: CMTime) throws -> CMSampleBuffer {
+        let timing = try sample.sampleTimingInfos()
+        guard !timing.isEmpty else { return sample }
+        let shifted = timing.map { entry in
+            var entry = entry
+            if entry.presentationTimeStamp.isNumeric { entry.presentationTimeStamp = entry.presentationTimeStamp - offset }
+            if entry.decodeTimeStamp.isNumeric { entry.decodeTimeStamp = entry.decodeTimeStamp - offset }
+            return entry
+        }
+        let copy = try CMSampleBuffer(copying: sample, withNewTiming: shifted)
+        let output = sample.outputPresentationTimeStamp
+        if output.isNumeric { try copy.setOutputPresentationTimeStamp(output - offset) }
+        return copy
+    }
 
     /// Suspends until `input` accepts data. The writer interleaves tracks, so
     /// one input waits while the others catch up.
@@ -529,43 +603,110 @@ struct BlockingQueue: Sendable {
 }
 
 /// Reads and classifies source frames; only used on its stage's `BlockingQueue`.
+///
+/// With a `window` (range export), PTS are rebased to its start and the first
+/// frame is the one on screen at the start, at PTS 0:
+/// - frames before the start (the reader may deliver some: sample boundaries,
+///   decode order) are held back; the last of them is the picture shown at the
+///   start, unless another frame starts exactly there, and is emitted at 0;
+/// - if the reader delivered none, the first frame is moved back to 0.
+/// Either way it keeps its end time, so a long hold that began before the
+/// range is kept (only shortened to start at 0), and the analyzer and the
+/// scheduler never see a time before 0.
 final class Decoder: @unchecked Sendable {
-    private let output: AVAssetReaderTrackOutput
+    /// A decoded frame not yet classified.
+    private struct Raw {
+        let pixels: CVPixelBuffer
+        var pts: CMTime
+        var duration: CMTime
+    }
+
+    /// The next decoded sample (`copyNextSampleBuffer`), `nil` at the end.
+    private let nextSample: () -> CMSampleBuffer?
     private let dedupe: Bool
     private let fallbackDuration: CMTime
     private let codedSize: (width: Int, height: Int)
+    private let window: CMTimeRange?
     private var analyzer = FrameAnalyzer()
     private var index = 0
+    /// Range export: the latest frame before the start, not yet emitted.
+    private var lead: Raw?
+    /// Range export: a frame read after `lead`, emitted next.
+    private var stashed: Raw?
 
-    init(output: AVAssetReaderTrackOutput, dedupe: Bool, fallbackDuration: CMTime,
-         codedSize: (width: Int, height: Int)) {
-        self.output = output
+    convenience init(output: AVAssetReaderTrackOutput, dedupe: Bool, fallbackDuration: CMTime,
+                     codedSize: (width: Int, height: Int), window: CMTimeRange? = nil) {
+        self.init(samples: { output.copyNextSampleBuffer() }, dedupe: dedupe, fallbackDuration: fallbackDuration,
+                  codedSize: codedSize, window: window)
+    }
+
+    /// `samples`: decoded samples in presentation order (tests feed their own).
+    init(samples: @escaping () -> CMSampleBuffer?, dedupe: Bool, fallbackDuration: CMTime,
+         codedSize: (width: Int, height: Int), window: CMTimeRange? = nil) {
+        nextSample = samples
         self.dedupe = dedupe
         self.fallbackDuration = fallbackDuration
         self.codedSize = codedSize
+        self.window = window
     }
 
     /// The next decoded frame, or `nil` at the end of the track.
     func next() throws -> StageFrame? {
-        while let sample = output.copyNextSampleBuffer() {
+        if let frame = stashed {
+            stashed = nil
+            return try classify(frame)
+        }
+        while let sample = nextSample() {
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
-            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            var pts = CMSampleBufferGetPresentationTimeStamp(sample)
             guard pts.isNumeric else { throw PipelineError.reading("frame \(index) has no timestamp") }
-            if index == 0 {
-                // The plan and the upscaler/interpolator sizes come from the coded size.
-                let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
-                guard (w, h) == codedSize else { throw PipelineError.decodedSize(expected: codedSize, got: (w, h)) }
-            }
             var duration = CMSampleBufferGetDuration(sample)
             if !(duration.isNumeric && duration > .zero) { duration = fallbackDuration }
-            let kind = analyzer.classify(pixels)
-            // Same rule as the scheduler: duplicates reuse the previous upscaled frame.
-            let needsUpscale = !dedupe || kind != .duplicate || index == 0
-            defer { index += 1 }
-            return StageFrame(source: SourceFrame(index: index, pts: pts, kind: kind),
-                              duration: duration, pixels: needsUpscale ? pixels : nil)
+            guard let window else { return try classify(Raw(pixels: pixels, pts: pts, duration: duration)) }
+
+            pts = pts - window.start
+            // The reader stops at the range's end; never schedule past it.
+            guard pts < window.duration else { continue }
+            let frame = Raw(pixels: pixels, pts: pts, duration: duration)
+            guard index == 0 else { return try classify(frame) }
+            if pts < .zero {
+                lead = frame
+                continue
+            }
+            if let first = lead, pts > .zero {
+                // `lead` is on screen at the start: emit it first, this one next.
+                lead = nil
+                stashed = frame
+                return try classify(Self.atStart(first))
+            }
+            lead = nil
+            return try classify(Self.atStart(frame))
+        }
+        if let first = lead {
+            lead = nil
+            return try classify(Self.atStart(first))
         }
         return nil
+    }
+
+    /// `frame` moved to PTS 0, keeping its end time when that is after 0.
+    private static func atStart(_ frame: Raw) -> Raw {
+        let end = frame.pts + frame.duration
+        return Raw(pixels: frame.pixels, pts: .zero, duration: end > .zero ? end : frame.duration)
+    }
+
+    private func classify(_ frame: Raw) throws -> StageFrame {
+        if index == 0 {
+            // The plan and the upscaler/interpolator sizes come from the coded size.
+            let w = CVPixelBufferGetWidth(frame.pixels), h = CVPixelBufferGetHeight(frame.pixels)
+            guard (w, h) == codedSize else { throw PipelineError.decodedSize(expected: codedSize, got: (w, h)) }
+        }
+        let kind = analyzer.classify(frame.pixels)
+        // Same rule as the scheduler: duplicates reuse the previous upscaled frame.
+        let needsUpscale = !dedupe || kind != .duplicate || index == 0
+        defer { index += 1 }
+        return StageFrame(source: SourceFrame(index: index, pts: frame.pts, kind: kind),
+                          duration: frame.duration, pixels: needsUpscale ? frame.pixels : nil)
     }
 }
 
@@ -610,11 +751,15 @@ struct AudioJob {
     let input: AVAssetWriterInput
     /// The source track is enabled (plays by default).
     let isEnabled: Bool
+    /// Subtracted from every sample's timestamps (the range start; zero for
+    /// the whole input).
+    let offset: CMTime
 
     /// `nil` when the track can be neither copied nor decoded for the AAC
     /// fallback: it is left out (the caller warns) instead of failing the export.
+    /// `timeRange`: read only that range (its samples are rebased to 0 by `offset`).
     static func make(track: AVAssetTrack, asset: AVAsset, writer: AVAssetWriter,
-                     passthrough: Bool = true) async throws -> AudioJob? {
+                     passthrough: Bool = true, timeRange: CMTimeRange? = nil) async throws -> AudioJob? {
         let (formats, language, languageTag, isEnabled) = try await track.load(
             .formatDescriptions, .languageCode, .extendedLanguageTag, .isEnabled)
         let hint = formats.first
@@ -625,6 +770,7 @@ struct AudioJob {
             guard reader.canAdd(output), writer.canAdd(input) else { return nil }
             output.alwaysCopiesSampleData = false
             reader.add(output)
+            if let timeRange { reader.timeRange = timeRange }
             // `canAdd` accepts formats with no decoder; starting the reader is
             // what finds them (-11800 'fmt?'). Do it before the writer gets an
             // input that could never be fed.
@@ -633,7 +779,8 @@ struct AudioJob {
             if let language { input.languageCode = language }
             if let languageTag { input.extendedLanguageTag = languageTag }
             writer.add(input)
-            return AudioJob(reader: reader, output: output, input: input, isEnabled: isEnabled)
+            return AudioJob(reader: reader, output: output, input: input, isEnabled: isEnabled,
+                            offset: timeRange?.start ?? .zero)
         }
 
         if passthrough, let hint,

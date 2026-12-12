@@ -27,12 +27,17 @@ enum SyntheticVideo {
     ///   - metadata: container metadata items.
     ///   - undecodableAudioTrack: this audio track is written (passthrough, in a
     ///     QuickTime file) with an unknown codec ('zzzz') that no decoder reads.
+    ///   - audioTicks: the sine is silent except for a `tickLength` burst at
+    ///     every whole second (for measuring audio sync).
+    ///   - frameMarker: draw the drawing index as a binary marker along the top
+    ///     edge (`markerBits` black/white blocks; read back with `marker(in:)`).
     static func make(width: Int, height: Int, fps: Int, seconds: Int, audioTracks: Int = 0,
                      transform: CGAffineTransform = .identity, onTwos: Bool = false,
                      pcmAudio: Bool = false, pixelAspectRatio: (Int, Int)? = nil,
                      cleanAperture: (Int, Int)? = nil, frameTimes: [CMTime]? = nil,
                      audioLanguages: [String] = [], enabledAudioTrack: Int? = nil,
-                     metadata: [AVMetadataItem] = [], undecodableAudioTrack: Int? = nil) async throws -> URL {
+                     metadata: [AVMetadataItem] = [], undecodableAudioTrack: Int? = nil,
+                     audioTicks: Bool = false, frameMarker: Bool = false) async throws -> URL {
         let quickTime = pcmAudio || undecodableAudioTrack != nil
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("synthetic-\(UUID().uuidString)", isDirectory: true)
@@ -109,7 +114,7 @@ enum SyntheticVideo {
             var progressed = false
             if nextVideo < frameCount, video.isReadyForMoreMediaData {
                 let buffer = try drawFrame(adaptor, width: width, height: height,
-                                           drawing: onTwos ? nextVideo / 2 : nextVideo)
+                                           drawing: onTwos ? nextVideo / 2 : nextVideo, marker: frameMarker)
                 let pts = frameTimes?[nextVideo] ?? CMTime(value: Int64(nextVideo), timescale: Int32(fps))
                 guard adaptor.append(buffer, withPresentationTime: pts) else {
                     throw writer.error ?? Failure(message: "append video")
@@ -123,7 +128,7 @@ enum SyntheticVideo {
                 let sample = t == undecodableAudioTrack
                     ? try fakeBuffer(start: nextAudio[t], count: count, format: fakeFormat)
                     : try sineBuffer(frequency: 440 + 220 * Double(t), start: nextAudio[t],
-                                     count: count, format: audioFormat)
+                                     count: count, format: audioFormat, ticks: audioTicks)
                 guard audio[t].append(sample) else { throw writer.error ?? Failure(message: "append audio") }
                 nextAudio[t] += count
                 if nextAudio[t] == audioFrames { audio[t].markAsFinished() }
@@ -139,9 +144,32 @@ enum SyntheticVideo {
         return url
     }
 
-    /// Dark grey frame with a white square whose x position depends on `drawing`.
+    /// Bits of the frame marker (drawings 0 ..< 4096).
+    static let markerBits = 12
+    /// Side of one marker block, in source pixels.
+    static let markerBlock = 16
+
+    /// Reads the marker of a decoded BGRA frame of a `frameMarker` video,
+    /// upscaled by `scale` (the centre pixel of each block, thresholded).
+    static func marker(in bgra: CVPixelBuffer, scale: Int = 1) -> Int {
+        CVPixelBufferLockBaseAddress(bgra, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(bgra, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(bgra) else { return -1 }
+        let rowBytes = CVPixelBufferGetBytesPerRow(bgra)
+        let y = markerBlock / 2 * scale
+        let row = (base + y * rowBytes).assumingMemoryBound(to: UInt8.self)
+        var value = 0
+        for bit in 0..<markerBits {
+            let x = (bit * markerBlock + markerBlock / 2) * scale
+            if row[x * 4 + 1] > 128 { value |= 1 << bit }  // green channel
+        }
+        return value
+    }
+
+    /// Dark grey frame with a white square whose x position depends on
+    /// `drawing`, and optionally the drawing index as a binary marker.
     private static func drawFrame(_ adaptor: AVAssetWriterInputPixelBufferAdaptor, width: Int, height: Int,
-                                  drawing: Int) throws -> CVPixelBuffer {
+                                  drawing: Int, marker: Bool) throws -> CVPixelBuffer {
         var pb: CVPixelBuffer?
         guard let pool = adaptor.pixelBufferPool,
               CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess,
@@ -160,6 +188,15 @@ enum SyntheticVideo {
             for x in 0..<width {
                 // BGRA little-endian: 0xAARRGGBB
                 row[x] = inRows && x >= x0 && x < x0 + side ? 0xFFFF_FFFF : 0xFF28_2828
+            }
+        }
+        if marker {
+            precondition(width >= markerBits * markerBlock && y0 >= markerBlock, "frame too small for the marker")
+            for y in 0..<markerBlock {
+                let row = (base + y * rowBytes).assumingMemoryBound(to: UInt32.self)
+                for x in 0..<(markerBits * markerBlock) {
+                    row[x] = drawing >> (x / markerBlock) & 1 == 1 ? 0xFFFF_FFFF : 0xFF00_0000
+                }
             }
         }
         return buffer
@@ -213,11 +250,15 @@ enum SyntheticVideo {
         return format
     }
 
-    /// `count` mono Int16 samples of a sine wave starting at sample `start`.
+    /// Length of each audio tick (`audioTicks`), in samples (10 ms).
+    static let tickLength = sampleRate / 100
+
+    /// `count` mono Int16 samples of a sine wave starting at sample `start`;
+    /// with `ticks`, only the first `tickLength` samples of each second sound.
     private static func sineBuffer(frequency: Double, start: Int, count: Int,
-                                   format: CMAudioFormatDescription) throws -> CMSampleBuffer {
+                                   format: CMAudioFormatDescription, ticks: Bool = false) throws -> CMSampleBuffer {
         var samples = [Int16](repeating: 0, count: count)
-        for i in 0..<count {
+        for i in 0..<count where !ticks || (start + i) % sampleRate < tickLength {
             let t = Double(start + i) / Double(sampleRate)
             samples[i] = Int16(8000 * sin(2 * .pi * frequency * t))
         }

@@ -516,3 +516,321 @@ private func cleanUp(_ source: URL) {
         await #expect(throws: CancellationError.self) { _ = try await consumer.value }
     }
 }
+
+// MARK: - Time-range export
+
+/// `NearestX2Upscaler` that takes at least 5 ms per frame, so a short export
+/// still reports progress many times.
+private struct SlowNearestX2Upscaler: FrameUpscaler {
+    let factor = 2
+    func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
+        Thread.sleep(forTimeInterval: 0.005)
+        return try NearestX2Upscaler().upscale(src)
+    }
+}
+
+final class FractionLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double] = []
+    func append(_ value: Double) { lock.withLock { values.append(value) } }
+    var all: [Double] { lock.withLock { values } }
+}
+
+private func seconds(_ s: Int64) -> CMTime { CMTime(value: s, timescale: 1) }
+
+/// Presentation time and marker of the first `count` frames, decoded to BGRA
+/// (in presentation order). `scale`: the output's upscale factor.
+private func frameMarkers(_ url: URL, scale: Int, count: Int) async throws -> [(pts: CMTime, marker: Int)] {
+    let asset = AVURLAsset(url: url)
+    let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+    ])
+    reader.add(output)
+    #expect(reader.startReading())
+    // Off the cooperative pool, like `OutputFacts`.
+    let unchecked = Unchecked(output)
+    let markers = try await BlockingQueue(label: "frameMarkers.read").run {
+        var result: [(pts: CMTime, marker: Int)] = []
+        while result.count < count, let sample = unchecked.value.copyNextSampleBuffer() {
+            guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
+            result.append((CMSampleBufferGetPresentationTimeStamp(sample), SyntheticVideo.marker(in: pixels, scale: scale)))
+        }
+        return Unchecked(result)
+    }
+    reader.cancelReading()
+    return markers.value
+}
+
+/// Start and duration (s) of each audio track's time range.
+private func audioRanges(_ url: URL) async throws -> [(start: Double, duration: Double)] {
+    var result: [(start: Double, duration: Double)] = []
+    for track in try await AVURLAsset(url: url).loadTracks(withMediaType: .audio) {
+        let range = try await track.load(.timeRange)
+        result.append((range.start.seconds, range.duration.seconds))
+    }
+    return result
+}
+
+/// Start times (s) of the ticks of an `audioTicks` clip's first audio track,
+/// decoded as played (edit list and priming applied).
+private func audioTickOnsets(_ url: URL) async throws -> [Double] {
+    let asset = AVURLAsset(url: url)
+    let track = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+    let reader = try AVAssetReader(asset: asset)
+    let rate = Double(SyntheticVideo.sampleRate)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
+        AVLinearPCMIsBigEndianKey: false,
+    ])
+    reader.add(output)
+    #expect(reader.startReading())
+    let unchecked = Unchecked(output)
+    return try await BlockingQueue(label: "audioTickOnsets.read").run {
+        var onsets: [Double] = []
+        var lastLoud = -Double.infinity
+        while let sample = unchecked.value.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+            let start = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            let length = CMBlockBufferGetDataLength(block)
+            var values = [Float](repeating: 0, count: length / 4)
+            _ = values.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
+            }
+            for (i, value) in values.enumerated() where abs(value) > 0.05 {
+                let t = start + Double(i) / rate
+                if t - lastLoud > 0.5 { onsets.append(t) }  // first loud sample after a silence
+                lastLoud = t
+            }
+        }
+        return onsets
+    }
+}
+
+/// Exports `range` of `source` next to it as `out.mp4`.
+private func exportRange(_ source: URL, _ settings: ExportSettings, range: CMTimeRange,
+                         upscaler: any FrameUpscaler = NearestX2Upscaler(), reencodeAudio: Bool = false,
+                         progress: @Sendable (ExportProgress) -> Void = { _ in }) async throws -> URL {
+    let info = try await InputInspector.inspect(source)
+    let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+    let pipeline = VideoPipeline(input: info, settings: settings, destination: destination, range: range,
+                                 upscaler: upscaler)
+    if reencodeAudio { await pipeline.forceAudioReencode() }
+    return try await pipeline.run(progress: progress)
+}
+
+@Suite struct RangeExportTests {
+    static let fps = 24
+
+    /// (a) The output starts at 0 with the source frame at 20 s; video and
+    /// audio last the range (passthrough AAC, passthrough PCM, AAC re-encode).
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func originalRangeStartsAtZero(pcmSource: Bool, reencodeAudio: Bool) async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: Self.fps, seconds: 60,
+                                                   audioTracks: 1, pcmAudio: pcmSource, audioTicks: true,
+                                                   frameMarker: true)
+        defer { cleanUp(source) }
+        let range = CMTimeRange(start: seconds(20), end: seconds(40))
+        let out = try await exportRange(source, settings(frameRate: .original), range: range,
+                                        reencodeAudio: reencodeAudio)
+        let facts = try await OutputFacts(out)
+        let frame = 1.0 / Double(Self.fps)
+        #expect(abs(facts.videoDuration - 20) <= frame + 0.001)
+        #expect(abs(facts.videoFrames - 20 * Self.fps) <= 1)
+        #expect(facts.framePTS.first == .zero)
+        let audio = try #require(try await audioRanges(out).first)
+        #expect(abs(audio.start) <= 0.001)
+        #expect(abs(audio.duration - 20) <= 0.05)
+        // In sync: the source's ticks at 20 s, 21 s, … play at 0 s, 1 s, …
+        // (the source itself is checked too, so the measure is trusted).
+        let sourceTicks = try await audioTickOnsets(source)
+        #expect(sourceTicks.count == 60)
+        #expect(abs((sourceTicks.dropFirst(20).first ?? -1) - 20) <= 0.002)
+        let ticks = try await audioTickOnsets(out)
+        #expect(ticks.count == 20)
+        for (k, tick) in ticks.enumerated() { #expect(abs(tick - Double(k)) <= 0.002, "tick \(k) at \(tick) s") }
+
+        // The source's marker survives the round trip, and the output's first
+        // frames are the source's frames from 20 s on.
+        let sourceMarkers = try await frameMarkers(source, scale: 1, count: 3)
+        #expect(sourceMarkers.map(\.marker) == [0, 1, 2])
+        let markers = try await frameMarkers(out, scale: 2, count: 3)
+        #expect(markers.map(\.marker) == [480, 481, 482])
+        #expect(markers.first?.pts == .zero)
+    }
+
+    /// (b) Interpolated, deduplicated range: 2·20·fps frames at exact 1/48 s
+    /// spacing from 0.
+    @Test func doubleDedupeRangeOnTwos() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: Self.fps, seconds: 60,
+                                                   audioTracks: 1, onTwos: true)
+        defer { cleanUp(source) }
+        let range = CMTimeRange(start: seconds(20), end: seconds(40))
+        let facts = try await OutputFacts(try await exportRange(source, settings(frameRate: .double), range: range))
+        #expect(abs(facts.videoFrames - 2 * 20 * Self.fps) <= 2)
+        #expect(facts.framePTS.first == .zero)
+        let step = CMTime(value: 1, timescale: Int32(2 * Self.fps))
+        for (a, b) in zip(facts.framePTS, facts.framePTS.dropFirst()) { #expect(b - a == step) }
+        #expect(abs(facts.videoDuration - 20) <= 0.05)
+        let audio = try #require(facts.audioDurations.first)
+        #expect(abs(audio - 20) <= 0.05)
+    }
+
+    /// (c) A range past the end is clamped to the video's duration.
+    @Test func rangePastTheEndIsClamped() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: Self.fps, seconds: 60,
+                                                   audioTracks: 1, frameMarker: true)
+        defer { cleanUp(source) }
+        let info = try await InputInspector.inspect(source)
+        let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+        let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .original), destination: destination,
+                                     range: CMTimeRange(start: seconds(50), end: seconds(70)),
+                                     upscaler: NearestX2Upscaler())
+        let range = try #require(pipeline.range)
+        #expect(range.start == seconds(50))
+        #expect(range.end == info.duration)
+        let out = try await pipeline.run { _ in }
+        let facts = try await OutputFacts(out)
+        #expect(abs(facts.videoDuration - 10) <= 1.0 / Double(Self.fps) + 0.001)
+        #expect(facts.framePTS.first == .zero)
+        #expect(abs(try #require(facts.audioDurations.first) - 10) <= 0.05)
+        #expect(try await frameMarkers(out, scale: 2, count: 1).first?.marker == 50 * Self.fps)
+    }
+
+    /// (d) A range entirely past the end is empty: `emptyRange`, nothing written.
+    @Test func rangeEntirelyPastTheEndThrows() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: Self.fps, seconds: 2)
+        defer { cleanUp(source) }
+        let error = await #expect(throws: PipelineError.self) {
+            _ = try await exportRange(source, settings(frameRate: .original),
+                                      range: CMTimeRange(start: seconds(3), end: seconds(10)))
+        }
+        guard case .emptyRange? = error else {
+            Issue.record("expected emptyRange, got \(String(describing: error))")
+            return
+        }
+        #expect(error?.errorDescription?.isEmpty == false)
+        let names = try FileManager.default.contentsOfDirectory(atPath: source.deletingLastPathComponent().path)
+        #expect(names == ["video.mp4"])
+    }
+
+    /// (e) Progress is measured against the range: it climbs past one half
+    /// before the end (against the whole 60 s it would stop at ⅓) and ends at 1.
+    @Test func progressReachesOneForRange() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: Self.fps, seconds: 60)
+        defer { cleanUp(source) }
+        let log = FractionLog()
+        _ = try await exportRange(source, settings(frameRate: .original),
+                                  range: CMTimeRange(start: seconds(20), end: seconds(40)),
+                                  upscaler: SlowNearestX2Upscaler()) { log.append($0.fraction) }
+        let fractions = log.all
+        #expect(fractions.last == 1)
+        #expect(fractions.allSatisfy { (0...1).contains($0) })
+        #expect(zip(fractions, fractions.dropFirst()).allSatisfy { $0 <= $1 })
+        #expect((fractions.dropLast().max() ?? 0) > 0.5)
+    }
+
+    /// A still that started before the range (one 2 s VFR frame at 19 s) is
+    /// the first output frame, at 0; the next drawing keeps its time (21 s → 1 s).
+    /// With `.double` the hold is interpolated over [0, 1 s) only, never before 0.
+    @Test(arguments: [FrameRateTarget.original, .double])
+    func holdStartedBeforeRangeIsKept(frameRate: FrameRateTarget) async throws {
+        let ticks = Array(0...456) + Array(504..<720)  // 1/24 s; frame 456 at 19 s lasts until 21 s
+        let times = ticks.map { CMTime(value: Int64($0), timescale: 24) }
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 30, frameTimes: times,
+                                                   frameMarker: true)
+        defer { cleanUp(source) }
+        let out = try await exportRange(source, settings(frameRate: frameRate),
+                                        range: CMTimeRange(start: seconds(20), end: seconds(30)))
+        let facts = try await OutputFacts(out)
+        #expect(facts.framePTS.first == .zero)
+        #expect(abs(facts.videoDuration - 10) <= 0.05)
+        let markers = try await frameMarkers(out, scale: 2, count: frameRate == .double ? 60 : 2)
+        #expect(markers.first?.marker == 456)
+        #expect(markers.first?.pts == .zero)
+        // `.double` runs on the clip's nominal-rate grid (≈ 2 × 22.4 fps, not
+        // 48): check the first output frame at or after the next drawing.
+        #expect(markers.first { $0.pts >= seconds(1) }?.marker == 457)
+    }
+}
+
+/// The decoder's range handling, fed synthetic samples: real readers already
+/// stamp the frame on screen at the range start with the start time, but may
+/// also deliver frames before it (sample boundaries, decode order).
+@Suite struct RangeDecoderTests {
+    static let window = CMTimeRange(start: CMTime(value: 20, timescale: 1), end: CMTime(value: 40, timescale: 1))
+    static let frame = CMTime(value: 1, timescale: 24)
+
+    /// One BGRA sample per time (ticks of 1/240 s), 1/24 s long.
+    private static func samples(_ ticks: [Int64]) throws -> [CMSampleBuffer] {
+        try ticks.map { tick in
+            let pixels = try PixelBuffers.tryMake(width: 64, height: 36, format: kCVPixelFormatType_32BGRA)
+            let format = try CMVideoFormatDescription(imageBuffer: pixels)
+            let timing = CMSampleTimingInfo(duration: frame, presentationTimeStamp: CMTime(value: tick, timescale: 240),
+                                            decodeTimeStamp: .invalid)
+            return try CMSampleBuffer(imageBuffer: pixels, formatDescription: format, sampleTiming: timing)
+        }
+    }
+
+    /// Decodes `ticks` (1/240 s) through a decoder with `window`: the PTS
+    /// and duration of each frame, and which input sample it is.
+    private static func decode(_ ticks: [Int64], window: CMTimeRange? = Self.window) throws
+        -> [(pts: CMTime, duration: CMTime, input: Int)] {
+        let input = try samples(ticks)
+        var queue = input
+        let decoder = Decoder(samples: { queue.isEmpty ? nil : queue.removeFirst() }, dedupe: false,
+                              fallbackDuration: frame, codedSize: (64, 36), window: window)
+        var result: [(pts: CMTime, duration: CMTime, input: Int)] = []
+        while let out = try decoder.next() {
+            let pixels = try #require(out.pixels)
+            let index = try #require(input.firstIndex { CMSampleBufferGetImageBuffer($0) === pixels })
+            #expect(out.source.index == result.count)
+            result.append((out.source.pts, out.duration, index))
+        }
+        return result
+    }
+
+    private static func t(_ ticks: Int64) -> CMTime { CMTime(value: ticks, timescale: 240) }
+
+    @Test func frameBeforeStartIsShownAtZero() throws {
+        // 19.9 s and 19.983 s precede the start: the later one is on screen at 20 s.
+        let out = try Self.decode([4776, 4796, 4810, 4820])
+        #expect(out.map(\.input) == [1, 2, 3])
+        #expect(out.map(\.pts) == [.zero, Self.t(10), Self.t(20)])
+        // It keeps its end time (19.983 s + 1/24 s → 0.025 s).
+        #expect(out[0].duration == Self.t(6))
+    }
+
+    @Test func frameExactlyAtStartWins() throws {
+        let out = try Self.decode([4795, 4800, 4810])
+        #expect(out.map(\.input) == [1, 2])
+        #expect(out.map(\.pts) == [.zero, Self.t(10)])
+    }
+
+    @Test func firstFrameAfterStartIsMovedToZero() throws {
+        // The reader delivered nothing for 20 s…20.5 s: the first frame is held from 0.
+        let out = try Self.decode([4920, 4930])
+        #expect(out.map(\.pts) == [.zero, Self.t(130)])
+        #expect(out[0].duration == Self.t(130))  // until its own end, 0.5 s + 1/24 s
+    }
+
+    @Test func onlyFramesBeforeStartStillGiveOne() throws {
+        // A single long still that began before the range.
+        let out = try Self.decode([4560])
+        #expect(out.map(\.input) == [0])
+        #expect(out.map(\.pts) == [.zero])
+    }
+
+    @Test func framesAtOrAfterTheEndAreSkipped() throws {
+        let out = try Self.decode([4800, 9590, 9600, 9610])
+        #expect(out.map(\.input) == [0, 1])
+        #expect(out.map(\.pts) == [.zero, Self.t(4790)])
+    }
+
+    @Test func noWindowKeepsSourceTimes() throws {
+        let out = try Self.decode([-10, 0, 10], window: nil)
+        #expect(out.map(\.pts) == [Self.t(-10), .zero, Self.t(10)])
+    }
+}
