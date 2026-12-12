@@ -105,6 +105,16 @@ private func export(_ source: URL, _ settings: ExportSettings, upscaler: any Fra
     return url
 }
 
+/// Language, enabled state and ID of each audio track, in track order.
+private func audioTrackFacts(_ url: URL) async throws -> [(language: String?, enabled: Bool, id: CMPersistentTrackID)] {
+    var result: [(language: String?, enabled: Bool, id: CMPersistentTrackID)] = []
+    for track in try await AVURLAsset(url: url).loadTracks(withMediaType: .audio) {
+        let (language, enabled) = try await track.load(.languageCode, .isEnabled)
+        result.append((language, enabled, track.trackID))
+    }
+    return result
+}
+
 private func cleanUp(_ source: URL) {
     try? FileManager.default.removeItem(at: source.deletingLastPathComponent())
 }
@@ -135,12 +145,72 @@ private func cleanUp(_ source: URL) {
         #expect(facts.audioTracks == 0)
     }
 
-    @Test func twoAudioTracksCopied() async throws {
-        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2)
+    @Test(arguments: ["mov", "mp4"])
+    func twoAudioTracksCopied(ext: String) async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2,
+                                                   audioLanguages: ["jpn", "eng"])
         defer { cleanUp(source) }
-        let facts = try await OutputFacts(try await export(source, settings(frameRate: .original), ext: "mov"))
+        let out = try await export(source, settings(frameRate: .original), ext: ext)
+        let facts = try await OutputFacts(out)
         #expect(facts.audioTracks == 2)
         for duration in facts.audioDurations { #expect(abs(duration - 1) < 0.05) }
+
+        let tracks = try await audioTrackFacts(out)
+        #expect(tracks.map(\.language) == ["jpn", "eng"])
+        // Only the first (default) track plays; both are alternatives of one group.
+        #expect(tracks.map(\.enabled) == [true, false])
+        let groups = try await AVURLAsset(url: out).load(.trackGroups)
+        let audioIDs = Set(tracks.map(\.id))
+        let groupIDs = groups.map { Set($0.trackIDs.map(\.int32Value)) }
+        #expect(groupIDs.filter { !audioIDs.isDisjoint(with: $0) } == [audioIDs])
+    }
+
+    @Test func defaultAudioIsSourcesFirstEnabledTrack() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2,
+                                                   audioLanguages: ["jpn", "eng"], enabledAudioTrack: 1)
+        defer { cleanUp(source) }
+        let tracks = try await audioTrackFacts(try await export(source, settings(frameRate: .original), ext: "mov"))
+        #expect(tracks.map(\.language) == ["jpn", "eng"])
+        #expect(tracks.map(\.enabled) == [false, true])
+    }
+
+    @Test func unconvertibleAudioTrackIsSkippedWithWarning() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2)
+        defer { cleanUp(source) }
+        let info = try await InputInspector.inspect(source)
+        let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+        let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .original), destination: destination,
+                                     upscaler: NearestX2Upscaler())
+        await pipeline.simulateUnconvertibleAudio()
+        let facts = try await OutputFacts(try await pipeline.run { _ in })
+        #expect(facts.videoFrames == 24)
+        #expect(facts.audioTracks == 0)
+        #expect(await pipeline.warnings == ["Se omitieron 2 pistas de audio que no se pudieron convertir."])
+        #expect(VideoPipeline.skippedAudioWarning == "Se omitió una pista de audio que no se pudo convertir.")
+    }
+
+    @Test(arguments: [("mp4", "mp4"), ("mp4", "mov"), ("mov", "mp4")])
+    func containerMetadataCopied(sourceExt: String, outExt: String) async throws {
+        let date = AVMutableMetadataItem()
+        date.identifier = .quickTimeMetadataCreationDate
+        date.value = "2026-07-14T18:30:05+0200" as NSString
+        date.dataType = kCMMetadataBaseDataType_UTF8 as String
+        let location = AVMutableMetadataItem()
+        location.identifier = .quickTimeMetadataLocationISO6709
+        location.value = "+40.4168-003.7038+650.000/" as NSString
+        location.dataType = kCMMetadataBaseDataType_UTF8 as String
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 1,
+                                                   pcmAudio: sourceExt == "mov", metadata: [date, location])
+        defer { cleanUp(source) }
+        let out = try await export(source, settings(frameRate: .original), ext: outExt)
+        // MP4 stores them as ISO user data (uiso/date, uiso/loci): compare by common key.
+        let metadata = try await AVURLAsset(url: out).load(.metadata)
+        func value(_ key: AVMetadataKey) async throws -> String? {
+            guard let item = metadata.first(where: { $0.commonKey == key }) else { return nil }
+            return try await item.load(.stringValue)
+        }
+        #expect(try await value(.commonKeyCreationDate) == "2026-07-14T18:30:05+0200")
+        #expect(try await value(.commonKeyLocation) == "+40.4168-003.7038+650.000/")
     }
 
     @Test func audioReencodedToAACWhenPassthroughUnavailable() async throws {
