@@ -50,6 +50,33 @@ import Testing
         #expect(InputInspector.isUsableDuration(CMTime(value: 1, timescale: 600)))
     }
 
+    @Test func pixelAspectRatioFallsBackToTrackDisplaySize() throws {
+        func format(par: (Int, Int)?) throws -> CMVideoFormatDescription {
+            let ext: [String: Any]? = par.map { [
+                kCMFormatDescriptionExtension_PixelAspectRatio as String: [
+                    kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing as String: $0.0,
+                    kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing as String: $0.1,
+                ],
+            ] }
+            var fd: CMVideoFormatDescription?
+            let status = CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_H264,
+                                                        width: 720, height: 480,
+                                                        extensions: ext as CFDictionary?, formatDescriptionOut: &fd)
+            #expect(status == noErr)
+            return try #require(fd)
+        }
+        let anamorphic = CGSize(width: 853.33331, height: 480)
+        // No extension: derived from naturalSize.width / coded width.
+        #expect(InputInspector.pixelAspectRatio(try format(par: nil), naturalSize: anamorphic)
+            == PixelAspectRatio(horizontal: 32, vertical: 27))
+        // The extension wins when present.
+        #expect(InputInspector.pixelAspectRatio(try format(par: (8, 9)), naturalSize: anamorphic)
+            == PixelAspectRatio(horizontal: 8, vertical: 9))
+        // Square, or heights differ (not a pure horizontal stretch): none.
+        #expect(InputInspector.pixelAspectRatio(try format(par: nil), naturalSize: CGSize(width: 720, height: 480)) == nil)
+        #expect(InputInspector.pixelAspectRatio(try format(par: nil), naturalSize: CGSize(width: 853, height: 540)) == nil)
+    }
+
     @Test func rejectsNonVideo() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
         try "hola".write(to: url, atomically: true, encoding: .utf8)

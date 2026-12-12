@@ -66,11 +66,13 @@ public struct OutputPlan: Equatable, Sendable {
         self.cleanAperture = cleanAperture
     }
 
-    /// Width as shown by players (coded width × pixel aspect ratio).
+    /// Width as shown by players: clean aperture (or coded) width × pixel aspect ratio.
     public var displayWidth: Int {
-        guard let par = pixelAspectRatio, par.vertical > 0 else { return width }
-        return Int((Double(width) * Double(par.horizontal) / Double(par.vertical)).rounded())
+        PixelAspectRatio.displayWidth(cleanAperture?.width ?? width, pixelAspectRatio)
     }
+
+    /// Height as shown by players: clean aperture (or coded) height.
+    public var displayHeight: Int { cleanAperture?.height ?? height }
 }
 
 extension UpscaleModel {

@@ -71,18 +71,41 @@ import Testing
                              duration: base.duration, audioTrackCount: 1, isHDR: false, isInterlaced: false,
                              transform: .identity, pixelAspectRatio: PixelAspectRatio(horizontal: 32, vertical: 27),
                              cleanAperture: CleanAperture(width: 704, height: 480, horizontalOffset: 2))
-        #expect(info.displayWidth == 853 && info.displayHeight == 480)
+        // Display size: clean aperture width × PAR (704 × 32/27 ≈ 834).
+        #expect(info.displayWidth == 834 && info.displayHeight == 480)
         let plan = try Self.settings(scale: .x2).plan(for: info)
         #expect(plan.width == 1440 && plan.height == 960)
-        #expect(plan.displayWidth == 1707)
+        #expect(plan.displayWidth == 1669 && plan.displayHeight == 960)
         #expect(plan.pixelAspectRatio == PixelAspectRatio(horizontal: 32, vertical: 27))
         #expect(plan.cleanAperture == CleanAperture(width: 1408, height: 960, horizontalOffset: 4))
-        #expect(DisplayFormat.planLine(plan).hasPrefix("→ 1707×960 · "))
+        #expect(DisplayFormat.planLine(plan).hasPrefix("→ 1669×960 · "))
+        // Without a clean aperture: coded width × PAR.
+        let full = InputInfo(url: base.url, width: 720, height: 480, fps: 29.97, frameDuration: base.frameDuration,
+                             duration: base.duration, audioTrackCount: 1, isHDR: false, isInterlaced: false,
+                             transform: .identity, pixelAspectRatio: PixelAspectRatio(horizontal: 32, vertical: 27))
+        #expect(full.displayWidth == 853)
+        #expect(try Self.settings(scale: .x2).plan(for: full).displayWidth == 1707)
         // Square pixels are stored as "none".
         let square = InputInfo(url: base.url, width: 640, height: 360, fps: 24, frameDuration: base.frameDuration,
                                duration: base.duration, audioTrackCount: 0, isHDR: false, isInterlaced: false,
                                transform: .identity, pixelAspectRatio: PixelAspectRatio(horizontal: 1, vertical: 1))
         #expect(square.pixelAspectRatio == nil && square.displayWidth == 640)
+    }
+
+    @Test func pixelAspectRatioFromDisplayWidth() {
+        // Track header width 853.333 (16.16 fixed point) over 720 coded → 32:27.
+        #expect(PixelAspectRatio.from(displayWidth: 853.33331, codedWidth: 720)
+            == PixelAspectRatio(horizontal: 32, vertical: 27))
+        #expect(PixelAspectRatio.from(displayWidth: 1920, codedWidth: 1440)
+            == PixelAspectRatio(horizontal: 4, vertical: 3))
+        #expect(PixelAspectRatio.from(displayWidth: 640, codedWidth: 720)
+            == PixelAspectRatio(horizontal: 8, vertical: 9))
+        // A rounded display width gives a close ratio that reproduces it.
+        #expect(PixelAspectRatio.displayWidth(720, PixelAspectRatio.from(displayWidth: 853, codedWidth: 720)) == 853)
+        // Square pixels.
+        #expect(PixelAspectRatio.from(displayWidth: 720, codedWidth: 720) == nil)
+        #expect(PixelAspectRatio.from(displayWidth: 720.2, codedWidth: 720) == nil)
+        #expect(PixelAspectRatio.from(displayWidth: .nan, codedWidth: 720) == nil)
     }
 
     @Test func dedupeDefaultsFollowModelFamily() {

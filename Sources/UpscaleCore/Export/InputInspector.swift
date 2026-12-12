@@ -25,6 +25,36 @@ public struct PixelAspectRatio: Equatable, Hashable, Sendable {
     }
 
     var isSquare: Bool { horizontal == vertical }
+
+    /// `width` stretched by `par` (unchanged when `nil`).
+    static func displayWidth(_ width: Int, _ par: PixelAspectRatio?) -> Int {
+        guard let par, par.vertical > 0 else { return width }
+        return Int((Double(width) * Double(par.horizontal) / Double(par.vertical)).rounded())
+    }
+
+    /// The ratio display width / coded width as a reduced rational (the best
+    /// continued-fraction approximation with a denominator up to 1000);
+    /// `nil` when the widths match (square pixels).
+    static func from(displayWidth: Double, codedWidth: Int) -> PixelAspectRatio? {
+        guard displayWidth.isFinite, displayWidth > 0, codedWidth > 0,
+              abs(displayWidth - Double(codedWidth)) >= 0.5 else { return nil }
+        let x = displayWidth / Double(codedWidth)
+        // Convergents p/q of x; stop when close enough or q would exceed 1000.
+        var (p0, q0, p1, q1) = (0, 1, 1, 0)
+        var rest = x
+        for _ in 0..<20 {
+            let a = Int(rest.rounded(.down))
+            let (p2, q2) = (a * p1 + p0, a * q1 + q0)
+            guard q2 <= 1000 else { break }
+            (p0, q0, p1, q1) = (p1, q1, p2, q2)
+            let frac = rest - Double(a)
+            if abs(Double(p1) / Double(q1) - x) <= 1e-5 * x || frac < 1e-9 { break }
+            rest = 1 / frac
+        }
+        guard q1 > 0, p1 > 0 else { return nil }
+        let par = PixelAspectRatio(horizontal: p1, vertical: q1)
+        return par.isSquare ? nil : par
+    }
 }
 
 /// Clean aperture (the picture area inside the coded frame), in coded pixels;
@@ -67,13 +97,13 @@ public struct InputInfo: Equatable, Sendable {
 
     public var hasAudio: Bool { audioTrackCount > 0 }
 
-    /// Width as shown by players (coded width × pixel aspect ratio).
+    /// Width as shown by players: clean aperture (or coded) width × pixel aspect ratio.
     public var displayWidth: Int {
-        guard let par = pixelAspectRatio, par.vertical > 0 else { return width }
-        return Int((Double(width) * Double(par.horizontal) / Double(par.vertical)).rounded())
+        PixelAspectRatio.displayWidth(cleanAperture?.width ?? width, pixelAspectRatio)
     }
 
-    public var displayHeight: Int { height }
+    /// Height as shown by players: clean aperture (or coded) height.
+    public var displayHeight: Int { cleanAperture?.height ?? height }
 
     public init(url: URL, width: Int, height: Int, fps: Double, frameDuration: CMTime,
                 duration: CMTime, audioTrackCount: Int, isHDR: Bool, isInterlaced: Bool,
@@ -122,8 +152,8 @@ public enum InputInspector {
         guard let track = videoTracks.first else { throw InputError.noVideo }
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
 
-        let (nominal, minDuration, transform, formats) = try await track.load(
-            .nominalFrameRate, .minFrameDuration, .preferredTransform, .formatDescriptions)
+        let (nominal, minDuration, transform, formats, naturalSize) = try await track.load(
+            .nominalFrameRate, .minFrameDuration, .preferredTransform, .formatDescriptions, .naturalSize)
         guard isUsableDuration(duration) else { throw InputError.unreadable }
         guard let format = formats.first else { throw InputError.unreadable }
 
@@ -151,13 +181,29 @@ public enum InputInspector {
         return InputInfo(url: url, width: Int(coded.width), height: Int(coded.height),
                          fps: fps, frameDuration: frameDuration, duration: duration,
                          audioTrackCount: audioTracks.count, isHDR: isHDR, isInterlaced: isInterlaced,
-                         transform: transform, pixelAspectRatio: pixelAspectRatio(format),
+                         transform: transform,
+                         pixelAspectRatio: pixelAspectRatio(format, naturalSize: naturalSize),
                          cleanAperture: cleanAperture(format))
     }
 
     /// A NaN/indefinite or empty duration would trap later in the plan.
     static func isUsableDuration(_ duration: CMTime) -> Bool {
         duration.isValid && duration.isNumeric && duration.seconds.isFinite && duration.seconds > 0
+    }
+
+    /// The format's PixelAspectRatio extension or, when it has none, the ratio
+    /// of the track's display width (`naturalSize`, before the transform) to
+    /// the coded width, if the heights match (some files only carry the
+    /// display size in the track header).
+    static func pixelAspectRatio(_ format: CMFormatDescription, naturalSize: CGSize) -> PixelAspectRatio? {
+        if hasPixelAspectRatio(format) { return pixelAspectRatio(format) }
+        let coded = CMVideoFormatDescriptionGetDimensions(format)
+        guard abs(Double(naturalSize.height) - Double(coded.height)) < 0.5 else { return nil }
+        return PixelAspectRatio.from(displayWidth: Double(naturalSize.width), codedWidth: Int(coded.width))
+    }
+
+    private static func hasPixelAspectRatio(_ format: CMFormatDescription) -> Bool {
+        CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_PixelAspectRatio) != nil
     }
 
     static func pixelAspectRatio(_ format: CMFormatDescription) -> PixelAspectRatio? {

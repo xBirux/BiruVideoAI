@@ -349,10 +349,11 @@ private func cleanUp(_ source: URL) {
         defer { cleanUp(source) }
         let info = try await InputInspector.inspect(source)
         #expect(info.width == 720 && info.height == 480)
-        #expect(info.displayWidth == 853)
+        // Players show the 704 px clean aperture stretched by 32:27.
+        #expect(info.displayWidth == 834 && info.displayHeight == 480)
         #expect(info.pixelAspectRatio == PixelAspectRatio(horizontal: 32, vertical: 27))
         #expect(info.cleanAperture == CleanAperture(width: 704, height: 480))
-        #expect(DisplayFormat.inputLine(info).hasPrefix("853×480 · "))
+        #expect(DisplayFormat.inputLine(info).hasPrefix("834×480 · "))
 
         for ext in ["mp4", "mov"] {
             let out = try await export(source, settings(frameRate: .original), ext: ext)

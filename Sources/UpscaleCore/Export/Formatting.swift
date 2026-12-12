@@ -8,11 +8,11 @@ public enum DisplayFormat {
 
     /// "→ 2560×1440 · 59,94 fps · ~2,1 GB". `transform` is the source's
     /// `preferredTransform`, so rotated video shows its on-screen size; the
-    /// width is the display width (non-square pixels applied).
+    /// size is the display size (clean aperture and non-square pixels applied).
     public static func planLine(_ plan: OutputPlan, transform: CGAffineTransform = .identity) -> String {
         let fps = plan.frameDuration.seconds > 0 ? 1 / plan.frameDuration.seconds : 0
         let size = plan.estimatedBytes.formatted(.byteCount(style: .file).locale(locale))
-        return "→ \(dimensions(plan.displayWidth, plan.height, transform: transform)) · \(self.fps(fps)) fps · ~\(size)"
+        return "→ \(dimensions(plan.displayWidth, plan.displayHeight, transform: transform)) · \(self.fps(fps)) fps · ~\(size)"
     }
 
     /// "41 % · 3,8 fps · quedan 26 min".
@@ -23,7 +23,8 @@ public enum DisplayFormat {
     }
 
     /// "1280×720 · 23,976 fps · 23:41 · audio ✓" (the file name is shown
-    /// separately). The size is the display size (non-square pixels applied).
+    /// separately). The size is the display size (clean aperture and non-square
+    /// pixels applied).
     public static func inputLine(_ info: InputInfo) -> String {
         let audio = switch info.audioTrackCount {
         case 0: "sin audio"
