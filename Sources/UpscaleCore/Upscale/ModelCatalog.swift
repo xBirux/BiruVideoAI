@@ -54,7 +54,7 @@ public enum ModelCatalog {
 
     /// Lookup order: app bundle `Resources/Models`, then `$IAU_MODELS_DIR`, then
     /// (development/tests) the repo's `Models/<Name>.mlpackage`, compiled once and
-    /// cached in `$TMPDIR/IAUpscalingModels`.
+    /// cached in `$TMPDIR/BiruVideoAIModels`.
     public static func url(fileName: String) throws -> URL {
         let compiled = fileName + ".mlmodelc"
         var searched: [String] = []
@@ -94,7 +94,7 @@ public enum ModelCatalog {
         compileLock.lock()
         defer { compileLock.unlock() }
         let fm = FileManager.default
-        let cacheDir = fm.temporaryDirectory.appending(path: "IAUpscalingModels", directoryHint: .isDirectory)
+        let cacheDir = fm.temporaryDirectory.appending(path: "BiruVideoAIModels", directoryHint: .isDirectory)
         let cached = cacheDir.appending(path: compiled)
         if fm.fileExists(atPath: cached.path(percentEncoded: false)) { return cached }
         try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)

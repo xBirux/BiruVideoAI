@@ -70,7 +70,7 @@ struct UIDemo {
     /// Its own temp directories, so a demo never touches the files of a
     /// normal running copy of the app.
     static let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("IAUpscalingDemo", isDirectory: true)
+        .appendingPathComponent("BiruVideoAIDemo", isDirectory: true)
 
     /// The model for this demo, with stalling engines where the state needs them.
     @MainActor

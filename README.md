@@ -1,4 +1,4 @@
-# IAUpscaling
+# BiruVideoAI
 
 App nativa de macOS que mejora vídeos **en local, sin nube**:
 
@@ -22,7 +22,7 @@ tal cual (o se convierte a AAC si el contenedor no lo admite).
 ## Compilar y abrir
 
 ```sh
-make app && open build/IAUpscaling.app
+make app && open build/BiruVideoAI.app
 ```
 
 `make app` compila en modo release, compila los modelos Core ML de `Models/` dentro
@@ -84,7 +84,7 @@ el script de conversión (necesita `uv`; ver `tools/README.md`).
 Se ejecutan sin abrir ventana y terminan con código 0 (bien) o 1 (error):
 
 ```sh
-APP=build/IAUpscaling.app/Contents/MacOS/IAUpscaling
+APP=build/BiruVideoAI.app/Contents/MacOS/BiruVideoAI
 $APP --check-models                       # dónde encuentra cada archivo de modelo
 $APP --selftest-export entrada.mp4 salida.mp4 [--frames off|x2|60|120] [--scale 2|4|off]
 $APP --selftest-preview entrada.mp4 despues.png [--seconds S] [--scale 2|4|off]
@@ -118,4 +118,4 @@ partir de estos pesos:
   bilibili**, licencia **MIT**. Texto completo en
   [`Models/LICENSE-Real-CUGAN.txt`](Models/LICENSE-Real-CUGAN.txt).
 
-Los dos textos de licencia se copian en `IAUpscaling.app/Contents/Resources/`.
+Los dos textos de licencia se copian en `BiruVideoAI.app/Contents/Resources/`.

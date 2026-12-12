@@ -142,9 +142,9 @@ struct PreviewSpeed: Equatable {
 struct PreviewFiles: Sendable {
     let directory: URL
 
-    /// `$TMPDIR/IAUpscalingPreview/`.
+    /// `$TMPDIR/BiruVideoAIPreview/`.
     static let standard = PreviewFiles(
-        directory: FileManager.default.temporaryDirectory.appendingPathComponent("IAUpscalingPreview", isDirectory: true))
+        directory: FileManager.default.temporaryDirectory.appendingPathComponent("BiruVideoAIPreview", isDirectory: true))
 
     /// A fresh `preview-<UUID>.mp4` (the directory is created if missing).
     func newClipURL() throws -> URL {

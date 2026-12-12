@@ -22,7 +22,7 @@ struct IAUpscalingApp: App {
     }
 
     var body: some Scene {
-        Window("IAUpscaling", id: "main") {
+        Window(AppIdentity.name, id: "main") {
             ContentView(model: appDelegate.model)
                 .uiDemoEnvironment(UIDemo.current)
         }
