@@ -28,6 +28,29 @@ make app && open build/BiruVideoAI.app
 `make app` compila en modo release, compila los modelos Core ML de `Models/` dentro
 de la app y la firma ad hoc. La app no necesita conexión ni dependencias externas.
 
+## Instalador (DMG)
+
+```sh
+make dmg
+```
+
+Genera `build/BiruVideoAI-1.0.dmg`: una ventana para arrastrar la app a Aplicaciones, con
+fondo e icono de volumen propios (`scripts/make_dmg.sh`, `tools/dmg_settings.py`; usa
+`dmgbuild`, que se instala solo en `tools/.venv`).
+
+- **Sin certificado Developer ID** firma en local: el DMG solo sirve en este Mac.
+- **Con «Developer ID Application»** en el llavero (Xcode → Ajustes → Cuentas → Gestionar
+  certificados) firma con runtime endurecido, para repartirlo.
+- **Notarización:** guarda una vez las credenciales y `make dmg` notarizará y grapará el
+  ticket él solo:
+
+  ```sh
+  xcrun notarytool store-credentials BiruVideoAI
+  ```
+
+El icono es un paquete de Icon Composer (`Resources/AppIcon.icon`) que `actool` compila
+al construir la app.
+
 Otros objetivos:
 
 ```sh

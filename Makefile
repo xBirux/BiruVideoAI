@@ -1,4 +1,4 @@
-.PHONY: build test models app
+.PHONY: build test models app dmg
 
 build:
 	swift build
@@ -13,3 +13,6 @@ models:
 
 app:
 	scripts/make_app.sh
+
+dmg: app
+	scripts/make_dmg.sh

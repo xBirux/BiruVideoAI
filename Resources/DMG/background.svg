@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <!-- DMG window background. Icons sit at (160,190) and (480,190), 128 pt. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7F5FF"/>
+      <stop offset="1" stop-color="#E9E4FF"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.6">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#bg)"/>
+  <rect width="640" height="400" fill="url(#glow)"/>
+  <g fill="#8B74F0" opacity="0.55">
+    <rect x="262" y="184" width="10" height="10" rx="2"/>
+    <rect x="280" y="184" width="12" height="12" rx="2"/>
+  </g>
+  <path d="M302 190 H362" stroke="#6C4EE6" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M352 174 L374 190 L352 206" stroke="#6C4EE6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="320" y="330" text-anchor="middle" font-family="-apple-system, 'SF Pro Text', 'Helvetica Neue', sans-serif" font-size="15" fill="#4A3A9A">Arrastra BiruVideoAI a Aplicaciones para instalarla</text>
+</svg>
