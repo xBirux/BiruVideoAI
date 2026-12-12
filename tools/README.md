@@ -29,6 +29,9 @@ regenerarlos todos, `tools/.venv/bin/python tools/convert_models.py --force`.
 
 Todos tienen entrada `input` (1,3,256,256) y salida `output`, fp16, RGB 0…1. El script
 comprueba que el PSNR entre PyTorch y Core ML sea > 40 dB (si no, termina con error).
+Cada modelo se convierte en un temporal oculto (`Models/.<nombre>.partial.mlpackage`) y
+solo se mueve a `Models/` si pasa esa comprobación, así que un fallo o una interrupción no
+deja un paquete que la siguiente ejecución daría por bueno.
 
 ## Real-CUGAN
 

@@ -6,6 +6,7 @@ Solo genera los .mlpackage que faltan en Models/; `--force` los regenera todos.
 import argparse
 import functools
 import hashlib
+import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -16,6 +17,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from spandrel import ModelLoader
+# Módulo privado de spandrel: la ruta y su `F` a nivel de módulo dependen de la versión
+# fijada en requirements.txt (spandrel==0.4.2); revisar el shim si se actualiza.
 import spandrel.architectures.RealCUGAN.__arch.upcunet_v3 as cugan_arch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -224,12 +227,23 @@ def main():
             print(f"{name}: ya existe, se omite (usa --force para regenerarlo)")
             continue
         net = make_net()
-        print(f"Convirtiendo {name} ...")
-        convert(net, out)
-        p = check(net, out, scale)
-        ok = p > MIN_PSNR
-        print(f"{name}: PSNR = {p:.2f} dB {'OK' if ok else 'FALLO'}")
-        failed |= not ok
+        # Se convierte en un temporal oculto (no lo recoge `Models/*.mlpackage`) y solo se
+        # mueve a su sitio si pasa el PSNR: un fallo o una interrupción no deja un paquete
+        # que la siguiente ejecución daría por bueno.
+        tmp = MODELS / f".{name}.partial.mlpackage"
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            print(f"Convirtiendo {name} ...")
+            convert(net, tmp)
+            p = check(net, tmp, scale)
+            ok = p > MIN_PSNR
+            print(f"{name}: PSNR = {p:.2f} dB {'OK' if ok else 'FALLO (no se guarda)'}")
+            if ok:
+                shutil.rmtree(out, ignore_errors=True)
+                tmp.rename(out)
+            failed |= not ok
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     sys.exit(1 if failed else 0)
 
 

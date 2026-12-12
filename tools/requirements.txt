@@ -2,3 +2,8 @@ torch==2.7.0
 coremltools==9.0
 numpy==2.2.6
 spandrel==0.4.2
+# Dependencias transitivas de spandrel, fijadas a lo que resolvió uv:
+torchvision==0.22.0
+einops==0.8.2
+safetensors==0.8.0
+pillow==13.0.0
