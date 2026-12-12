@@ -65,6 +65,26 @@ import Testing
         #expect(odd.width == 852 && odd.height == 480)
     }
 
+    @Test func anamorphicPlanScalesCodedSizeAndKeepsShape() throws {
+        let base = Self.input(720, 480)
+        let info = InputInfo(url: base.url, width: 720, height: 480, fps: 29.97, frameDuration: base.frameDuration,
+                             duration: base.duration, audioTrackCount: 1, isHDR: false, isInterlaced: false,
+                             transform: .identity, pixelAspectRatio: PixelAspectRatio(horizontal: 32, vertical: 27),
+                             cleanAperture: CleanAperture(width: 704, height: 480, horizontalOffset: 2))
+        #expect(info.displayWidth == 853 && info.displayHeight == 480)
+        let plan = try Self.settings(scale: .x2).plan(for: info)
+        #expect(plan.width == 1440 && plan.height == 960)
+        #expect(plan.displayWidth == 1707)
+        #expect(plan.pixelAspectRatio == PixelAspectRatio(horizontal: 32, vertical: 27))
+        #expect(plan.cleanAperture == CleanAperture(width: 1408, height: 960, horizontalOffset: 4))
+        #expect(DisplayFormat.planLine(plan).hasPrefix("→ 1707×960 · "))
+        // Square pixels are stored as "none".
+        let square = InputInfo(url: base.url, width: 640, height: 360, fps: 24, frameDuration: base.frameDuration,
+                               duration: base.duration, audioTrackCount: 0, isHDR: false, isInterlaced: false,
+                               transform: .identity, pixelAspectRatio: PixelAspectRatio(horizontal: 1, vertical: 1))
+        #expect(square.pixelAspectRatio == nil && square.displayWidth == 640)
+    }
+
     @Test func frameRateNotHigher() throws {
         #expect(throws: PlanError.frameRateNotHigher) {
             try Self.settings(fps: .fps60).plan(for: Self.input(640, 360, fps: 60))

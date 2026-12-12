@@ -97,6 +97,17 @@ import Testing
         #expect(out == expected)
     }
 
+    @Test func explicitOutputFrameDurationIsUsedAsIs() {
+        let step = Self.t(50, 2987)  // 2 × 29.87 fps
+        var s = FrameScheduler(target: .double, outputFrameDuration: step, dedupe: true)
+        #expect(s.outputFrameDuration == step)
+        let out = Self.run(&s, Self.frames(10, duration: Self.t(100, 2987)), endPTS: Self.t(1000, 2987))
+        #expect(out.count == 20)
+        for (i, o) in out.enumerated() { #expect(Self.pts(o) == Self.t(50 * Int64(i), 2987)) }
+        // `.original` always keeps the source timing.
+        #expect(FrameScheduler(target: .original, outputFrameDuration: step, dedupe: true).outputFrameDuration == nil)
+    }
+
     @Test func fps60From23976() {
         let src = Self.t(1001, 24000)
         #expect(FrameRateTarget.fps60.outputRate(source: 24000.0 / 1001) == Self.t(1001, 60000))

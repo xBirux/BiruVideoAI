@@ -267,6 +267,82 @@ private func cleanUp(_ source: URL) {
         #expect(try await OutputFacts(out).videoFrames == 24)
     }
 
+    @Test func anamorphicSourceKeepsCodedSizeAndPixelAspectRatio() async throws {
+        // DV NTSC widescreen: 720×480 coded, PAR 32:27 (853×480 on screen).
+        let source = try await SyntheticVideo.make(width: 720, height: 480, fps: 24, seconds: 1,
+                                                   pixelAspectRatio: (32, 27), cleanAperture: (704, 480))
+        defer { cleanUp(source) }
+        let info = try await InputInspector.inspect(source)
+        #expect(info.width == 720 && info.height == 480)
+        #expect(info.displayWidth == 853)
+        #expect(info.pixelAspectRatio == PixelAspectRatio(horizontal: 32, vertical: 27))
+        #expect(info.cleanAperture == CleanAperture(width: 704, height: 480))
+        #expect(DisplayFormat.inputLine(info).hasPrefix("853×480 · "))
+
+        for ext in ["mp4", "mov"] {
+            let out = try await export(source, settings(frameRate: .original), ext: ext)
+            let track = try #require(try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first)
+            let format = try #require(try await track.load(.formatDescriptions).first)
+            let coded = CMVideoFormatDescriptionGetDimensions(format)
+            #expect(coded.width == 1440 && coded.height == 960)
+            #expect(InputInspector.pixelAspectRatio(format) == PixelAspectRatio(horizontal: 32, vertical: 27))
+            #expect(InputInspector.cleanAperture(format) == CleanAperture(width: 1408, height: 960))
+            #expect(try await OutputFacts(out).videoFrames == 24)
+        }
+    }
+
+    @Test func decodedSizeMismatchIsReported() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        let real = try await InputInspector.inspect(source)
+        // As if the track declared another coded size than the decoder delivers.
+        let info = InputInfo(url: real.url, width: 336, height: 180, fps: real.fps, frameDuration: real.frameDuration,
+                             duration: real.duration, audioTrackCount: 0, isHDR: false, isInterlaced: false,
+                             transform: .identity)
+        let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+        let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .original), destination: destination,
+                                     upscaler: NearestX2Upscaler())
+        do {
+            _ = try await pipeline.run { _ in }
+            Issue.record("expected decodedSize error")
+        } catch let error as PipelineError {
+            guard case let .decodedSize(expected, got) = error else { Issue.record("got \(error)"); return }
+            #expect(expected == (336, 180) && got == (320, 180))
+            #expect(error.errorDescription?.hasPrefix("Los fotogramas del vídeo miden 320×180") == true)
+        }
+    }
+
+    /// ~29.87 fps with ±8 ms of PTS jitter (a phone-like VFR clip), 2 s.
+    static let jitteredTimes: [CMTime] = (0..<59).map { k in
+        let jitter: Int64 = [0, 700, -500, 300][k % 4]
+        return CMTime(value: Int64((Double(k) * 90_000 / 29.87).rounded()) + (k == 0 ? 0 : jitter), timescale: 90_000)
+    }
+
+    @Test func vfrDoubleAtNonStandardRate() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 30, seconds: 2, audioTracks: 1,
+                                                   frameTimes: Self.jitteredTimes)
+        defer { cleanUp(source) }
+        let inspected = try await InputInspector.inspect(source)
+        // The inspected nominal rate, and one the old fps → 1/fps → fps round
+        // trip mapped to another output rate than the plan (→ `.timing`).
+        for fps in [inspected.fps, Double(Float(29.8095))] {
+            let info = InputInfo(url: source, width: inspected.width, height: inspected.height, fps: fps,
+                                 frameDuration: inspected.frameDuration, duration: inspected.duration,
+                                 audioTrackCount: inspected.audioTrackCount, isHDR: false, isInterlaced: false,
+                                 transform: .identity)
+            let plan = try settings(frameRate: .double).plan(for: info)
+            let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
+            let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .double), destination: destination,
+                                         upscaler: NearestX2Upscaler())
+            let facts = try await OutputFacts(try await pipeline.run { _ in })
+            #expect(facts.framePTS.first == .zero)
+            for (a, b) in zip(facts.framePTS, facts.framePTS.dropFirst()) { #expect(b - a == plan.frameDuration) }
+            let audio = try #require(facts.audioDurations.first)
+            #expect(abs(audio - facts.videoDuration) <= plan.frameDuration.seconds + 0.001)
+            #expect(abs(facts.videoDuration - 2) <= 0.05)
+        }
+    }
+
     @Test func upscalerFactorMustMatchSettings() async throws {
         let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
         defer { cleanUp(source) }

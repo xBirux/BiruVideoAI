@@ -50,6 +50,27 @@ public struct OutputPlan: Equatable, Sendable {
     /// Video bitrate in bits per second.
     public let bitrate: Int
     public let estimatedBytes: Int64
+    /// The source's pixel aspect ratio, carried to the output (`nil`: square).
+    public let pixelAspectRatio: PixelAspectRatio?
+    /// The source's clean aperture scaled to the output (`nil`: none).
+    public let cleanAperture: CleanAperture?
+
+    init(width: Int, height: Int, frameDuration: CMTime, bitrate: Int, estimatedBytes: Int64,
+         pixelAspectRatio: PixelAspectRatio? = nil, cleanAperture: CleanAperture? = nil) {
+        self.width = width
+        self.height = height
+        self.frameDuration = frameDuration
+        self.bitrate = bitrate
+        self.estimatedBytes = estimatedBytes
+        self.pixelAspectRatio = pixelAspectRatio
+        self.cleanAperture = cleanAperture
+    }
+
+    /// Width as shown by players (coded width × pixel aspect ratio).
+    public var displayWidth: Int {
+        guard let par = pixelAspectRatio, par.vertical > 0 else { return width }
+        return Int((Double(width) * Double(par.horizontal) / Double(par.vertical)).rounded())
+    }
 }
 
 extension ExportSettings {
@@ -65,6 +86,8 @@ extension ExportSettings {
         return codec == .h264 ? hevc * 1.5 : hevc
     }
 
+    /// Output size is the *coded* source size × scale; the pixel aspect ratio
+    /// and clean aperture are carried so players show the same shape.
     public func plan(for input: InputInfo) throws(PlanError) -> OutputPlan {
         let s = scale.rawValue
         let width = (input.width * s) & ~1
@@ -87,7 +110,12 @@ extension ExportSettings {
         let seconds = max(input.duration.seconds, 0)
         let audio = Double(Self.audioBitrate * input.audioTrackCount)
         let bytes = (Double(bitrate) + audio) * seconds / 8
+        let aperture = input.cleanAperture.map {
+            CleanAperture(width: min($0.width * s, width), height: min($0.height * s, height),
+                          horizontalOffset: $0.horizontalOffset * s, verticalOffset: $0.verticalOffset * s)
+        }
         return OutputPlan(width: width, height: height, frameDuration: frameDuration,
-                          bitrate: bitrate, estimatedBytes: Int64(bytes))
+                          bitrate: bitrate, estimatedBytes: Int64(bytes),
+                          pixelAspectRatio: input.pixelAspectRatio, cleanAperture: aperture)
     }
 }

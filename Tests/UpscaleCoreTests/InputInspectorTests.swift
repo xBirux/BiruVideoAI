@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 import Testing
@@ -16,6 +17,37 @@ import Testing
         #expect(!info.isHDR && !info.isInterlaced)
         #expect(info.transform == .identity)
         #expect(info.url == url)
+    }
+
+    @Test func vfrFrameDurationIsNominalNotMinimum() async throws {
+        let url = try await SyntheticVideo.make(width: 320, height: 180, fps: 30, seconds: 2,
+                                                frameTimes: VideoPipelineTests.jitteredTimes)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let info = try await InputInspector.inspect(url)
+        let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first)
+        let minimum = try await track.load(.minFrameDuration)
+        #expect(minimum.seconds < 1 / 31)  // jitter makes the shortest interval much shorter
+        // Exact rational 1/nominal (rounded to 1/1000 fps).
+        let rational = try #require(FrameRateTarget.sourceRational(info.fps))
+        #expect(info.frameDuration == FrameRateTarget.duration(fps: rational))
+        #expect(abs(info.frameDuration.seconds * info.fps - 1) < 1e-4)
+        // `.original` bitrate follows the nominal rate, not 1/minimum.
+        let plan = try ExportSettingsTests.settings().plan(for: info)
+        #expect(plan.frameDuration == info.frameDuration)
+    }
+
+    @Test func ntscNominalRateSnaps() throws {
+        let rational = try #require(FrameRateTarget.sourceRational(Double(Float(29.97003))))
+        #expect(FrameRateTarget.duration(fps: rational) == CMTime(value: 1001, timescale: 30000))
+    }
+
+    @Test func unusableDurationsAreRejected() {
+        #expect(!InputInspector.isUsableDuration(.indefinite))
+        #expect(!InputInspector.isUsableDuration(.invalid))
+        #expect(!InputInspector.isUsableDuration(.positiveInfinity))
+        #expect(!InputInspector.isUsableDuration(.zero))
+        #expect(!InputInspector.isUsableDuration(CMTime(value: -1, timescale: 600)))
+        #expect(InputInspector.isUsableDuration(CMTime(value: 1, timescale: 600)))
     }
 
     @Test func rejectsNonVideo() async throws {

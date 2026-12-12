@@ -26,6 +26,8 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
     case noFrames
     case upscalerFactor(expected: Int, got: Int)
     case frameSize(expected: (width: Int, height: Int), got: (width: Int, height: Int))
+    /// The decoder delivers frames of another size than the track declares.
+    case decodedSize(expected: (width: Int, height: Int), got: (width: Int, height: Int))
     case timing(String)
     case reading(String)
     case writing(String)
@@ -37,6 +39,9 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
         case .noFrames: "El vídeo no contiene fotogramas."
         case .reading(let detail): "No se pudo leer el vídeo: \(detail)"
         case .writing(let detail): "No se pudo escribir el archivo: \(detail)"
+        case let .decodedSize(expected, got):
+            "Los fotogramas del vídeo miden \(got.width)×\(got.height) al decodificarlos, pero la pista declara "
+                + "\(expected.width)×\(expected.height). Este vídeo no se puede procesar; conviértelo a MP4 y vuelve a intentarlo."
         case .upscalerFactor, .frameSize, .timing: "Error interno de exportación: \(description)"
         }
     }
@@ -49,6 +54,8 @@ public enum PipelineError: Error, LocalizedError, CustomStringConvertible {
         case let .upscalerFactor(expected, got): "upscaler factor \(got), settings need \(expected)"
         case let .frameSize(expected, got):
             "frame \(got.width)x\(got.height) smaller than output \(expected.width)x\(expected.height)"
+        case let .decodedSize(expected, got):
+            "decoded frame \(got.width)x\(got.height), track declares \(expected.width)x\(expected.height)"
         case let .timing(detail): "timing: \(detail)"
         case let .reading(detail): "reading: \(detail)"
         case let .writing(detail): "writing: \(detail)"
@@ -153,21 +160,12 @@ public actor VideoPipeline {
             throw PipelineError.upscalerFactor(expected: settings.scale.rawValue, got: upscaler.factor)
         }
 
-        // The scheduler derives the output rate from the source rate exactly as
-        // `plan(for:)` does; pass it 1/fps so both agree.
-        let sourceFrameDuration = input.fps > 0
-            ? CMTime(seconds: 1 / input.fps, preferredTimescale: 1_000_000_000)
-            : input.frameDuration
-        let scheduler = FrameScheduler(target: settings.frameRate, sourceFrameDuration: sourceFrameDuration,
+        // The plan's output frame duration is the single source of truth.
+        let scheduler = FrameScheduler(target: settings.frameRate,
+                                       outputFrameDuration: settings.frameRate == .original ? nil : plan.frameDuration,
                                        dedupe: settings.dedupe)
-        if settings.frameRate != .original {
-            guard let step = scheduler.outputFrameDuration, step == plan.frameDuration else {
-                throw PipelineError.timing("scheduler \(String(describing: scheduler.outputFrameDuration)) "
-                    + "≠ plan \(plan.frameDuration)")
-            }
-        }
 
-        // Frames after the upscaler are src·factor (≥ the even-rounded output size).
+        // Frames after the upscaler are coded size·factor (≥ the even-rounded output size).
         let upscaledSize = (width: input.width * upscaler.factor, height: input.height * upscaler.factor)
         var ownedInterpolator: AppleFrameInterpolator?
         var interpolator = injectedInterpolator
@@ -222,7 +220,8 @@ public actor VideoPipeline {
             let endPTS = try await stream(
                 reader: Unchecked(reader), output: Unchecked(videoOutput), audio: audioJobs.map(Unchecked.init),
                 writer: Unchecked(writer), upscaler: upscaler, scheduler: scheduler, interpolator: interpolator,
-                fallbackFrameDuration: input.frameDuration, assetDuration: input.duration, sink: sink,
+                fallbackFrameDuration: input.frameDuration, codedSize: (input.width, input.height),
+                assetDuration: input.duration, sink: sink,
                 progress: progress)
             try Task.checkCancellation()
             writer.endSession(atSourceTime: endPTS)
@@ -244,7 +243,7 @@ public actor VideoPipeline {
                                audio: [Unchecked<AudioJob>], writer: Unchecked<AVAssetWriter>,
                                upscaler: any FrameUpscaler, scheduler: FrameScheduler,
                                interpolator: (any FrameInterpolator)?, fallbackFrameDuration: CMTime,
-                               assetDuration: CMTime, sink: VideoSink,
+                               codedSize: (width: Int, height: Int), assetDuration: CMTime, sink: VideoSink,
                                progress: (ExportProgress) -> Void) async throws -> CMTime {
         let decoded = BoundedChannel<StageFrame>(capacity: channelCapacity)
         let upscaled = BoundedChannel<StageFrame>(capacity: channelCapacity)
@@ -257,7 +256,7 @@ public actor VideoPipeline {
             }
             group.addTask {
                 try await decodeStage(reader: reader, output: output, dedupe: dedupe,
-                                fallbackDuration: fallbackFrameDuration, into: decoded)
+                                      fallbackDuration: fallbackFrameDuration, codedSize: codedSize, into: decoded)
             }
             group.addTask {
                 try await upscaleStage(from: decoded, into: upscaled, upscaler: upscaler)
@@ -276,10 +275,11 @@ public actor VideoPipeline {
     // MARK: Stage 1: decode + analyse
 
     private static func decodeStage(reader: Unchecked<AVAssetReader>, output: Unchecked<AVAssetReaderTrackOutput>,
-                                    dedupe: Bool, fallbackDuration: CMTime,
+                                    dedupe: Bool, fallbackDuration: CMTime, codedSize: (width: Int, height: Int),
                                     into channel: BoundedChannel<StageFrame>) async throws {
         do {
-            let decoder = Decoder(output: output.value, dedupe: dedupe, fallbackDuration: fallbackDuration)
+            let decoder = Decoder(output: output.value, dedupe: dedupe, fallbackDuration: fallbackDuration,
+                                  codedSize: codedSize)
             let queue = BlockingQueue(label: "VideoPipeline.decode")
             while let frame = try await queue.run({ try decoder.next() }) {
                 try Task.checkCancellation()
@@ -436,6 +436,26 @@ public actor VideoPipeline {
     }
 
     static func videoSettings(plan: OutputPlan, codec: Codec) -> [String: Any] {
+        var settings = baseVideoSettings(plan: plan, codec: codec)
+        // Non-square pixels / clean aperture: players show the source's shape.
+        if let par = plan.pixelAspectRatio {
+            settings[AVVideoPixelAspectRatioKey] = [
+                AVVideoPixelAspectRatioHorizontalSpacingKey: par.horizontal,
+                AVVideoPixelAspectRatioVerticalSpacingKey: par.vertical,
+            ]
+        }
+        if let aperture = plan.cleanAperture {
+            settings[AVVideoCleanApertureKey] = [
+                AVVideoCleanApertureWidthKey: aperture.width,
+                AVVideoCleanApertureHeightKey: aperture.height,
+                AVVideoCleanApertureHorizontalOffsetKey: aperture.horizontalOffset,
+                AVVideoCleanApertureVerticalOffsetKey: aperture.verticalOffset,
+            ]
+        }
+        return settings
+    }
+
+    private static func baseVideoSettings(plan: OutputPlan, codec: Codec) -> [String: Any] {
         let seconds = plan.frameDuration.seconds
         let fps = seconds > 0 ? 1 / seconds : 30
         let compression: [String: Any] = [
@@ -487,13 +507,16 @@ final class Decoder: @unchecked Sendable {
     private let output: AVAssetReaderTrackOutput
     private let dedupe: Bool
     private let fallbackDuration: CMTime
+    private let codedSize: (width: Int, height: Int)
     private var analyzer = FrameAnalyzer()
     private var index = 0
 
-    init(output: AVAssetReaderTrackOutput, dedupe: Bool, fallbackDuration: CMTime) {
+    init(output: AVAssetReaderTrackOutput, dedupe: Bool, fallbackDuration: CMTime,
+         codedSize: (width: Int, height: Int)) {
         self.output = output
         self.dedupe = dedupe
         self.fallbackDuration = fallbackDuration
+        self.codedSize = codedSize
     }
 
     /// The next decoded frame, or `nil` at the end of the track.
@@ -502,6 +525,11 @@ final class Decoder: @unchecked Sendable {
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
             guard pts.isNumeric else { throw PipelineError.reading("frame \(index) has no timestamp") }
+            if index == 0 {
+                // The plan and the upscaler/interpolator sizes come from the coded size.
+                let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
+                guard (w, h) == codedSize else { throw PipelineError.decodedSize(expected: codedSize, got: (w, h)) }
+            }
             var duration = CMSampleBufferGetDuration(sample)
             if !(duration.isNumeric && duration > .zero) { duration = fallbackDuration }
             let kind = analyzer.classify(pixels)

@@ -48,12 +48,21 @@ public struct FrameScheduler: Sendable {
     private var lastUnique: (index: Int, pts: CMTime)?
     private var lastSeenPTS: CMTime?
 
-    public init(target: FrameRateTarget, sourceFrameDuration: CMTime, dedupe: Bool, holdLimit: Int = 3) {
+    /// Uses the given output frame duration as is (the export passes the
+    /// plan's, so the scheduler and the plan can never disagree); `nil` keeps
+    /// the source timing.
+    public init(target: FrameRateTarget, outputFrameDuration: CMTime?, dedupe: Bool, holdLimit: Int = 3) {
         self.target = target
         self.dedupe = dedupe
         self.holdLimit = holdLimit
+        self.outputFrameDuration = target == .original ? nil : outputFrameDuration
+    }
+
+    /// Derives the output rate from a source frame duration.
+    public init(target: FrameRateTarget, sourceFrameDuration: CMTime, dedupe: Bool, holdLimit: Int = 3) {
         let seconds = sourceFrameDuration.seconds
-        outputFrameDuration = seconds > 0 ? target.outputRate(source: 1 / seconds) : nil
+        self.init(target: target, outputFrameDuration: seconds > 0 ? target.outputRate(source: 1 / seconds) : nil,
+                  dedupe: dedupe, holdLimit: holdLimit)
     }
 
     public mutating func push(_ frame: SourceFrame) -> [OutputFrame] {

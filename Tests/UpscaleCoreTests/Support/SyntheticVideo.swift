@@ -18,21 +18,43 @@ enum SyntheticVideo {
     ///   - onTwos: each drawing is held for two frames (anime "on twos").
     ///   - pcmAudio: write the audio as 16-bit LPCM in a QuickTime file (instead
     ///     of AAC in MP4), to exercise the AAC re-encode fallback.
+    ///   - pixelAspectRatio: non-square pixels (`horizontal:vertical`).
+    ///   - cleanAperture: clean aperture (width, height), centred.
+    ///   - frameTimes: explicit video PTS (variable frame rate); replaces the
+    ///     regular `fps × seconds` timing. Audio still lasts `seconds`.
+    ///   - audioLanguages: language code of each audio track (ISO 639-2/T).
+    ///   - enabledAudioTrack: if set, only this audio track is enabled.
+    ///   - metadata: container metadata items.
     static func make(width: Int, height: Int, fps: Int, seconds: Int, audioTracks: Int = 0,
                      transform: CGAffineTransform = .identity, onTwos: Bool = false,
-                     pcmAudio: Bool = false) async throws -> URL {
+                     pcmAudio: Bool = false, pixelAspectRatio: (Int, Int)? = nil,
+                     cleanAperture: (Int, Int)? = nil, frameTimes: [CMTime]? = nil,
+                     audioLanguages: [String] = [], enabledAudioTrack: Int? = nil,
+                     metadata: [AVMetadataItem] = []) async throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("synthetic-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(pcmAudio ? "video.mov" : "video.mp4")
 
         let writer = try AVAssetWriter(outputURL: url, fileType: pcmAudio ? .mov : .mp4)
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        var videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_000_000],
-        ])
+        ]
+        if let (h, v) = pixelAspectRatio {
+            videoSettings[AVVideoPixelAspectRatioKey] = [
+                AVVideoPixelAspectRatioHorizontalSpacingKey: h, AVVideoPixelAspectRatioVerticalSpacingKey: v,
+            ]
+        }
+        if let (w, h) = cleanAperture {
+            videoSettings[AVVideoCleanApertureKey] = [
+                AVVideoCleanApertureWidthKey: w, AVVideoCleanApertureHeightKey: h,
+                AVVideoCleanApertureHorizontalOffsetKey: 0, AVVideoCleanApertureVerticalOffsetKey: 0,
+            ]
+        }
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         video.expectsMediaDataInRealTime = false
         video.transform = transform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
@@ -58,19 +80,22 @@ enum SyntheticVideo {
             AVNumberOfChannelsKey: 1,
             AVEncoderBitRateKey: 96_000,
         ]
-        let audio = (0..<audioTracks).map { _ in
+        let audio = (0..<audioTracks).map { t in
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             input.expectsMediaDataInRealTime = false
+            if t < audioLanguages.count { input.languageCode = audioLanguages[t] }
+            if let enabledAudioTrack { input.marksOutputTrackAsEnabled = t == enabledAudioTrack }
             writer.add(input)
             return input
         }
+        writer.metadata = metadata
         let audioFormat = try pcmFormat()
 
         guard writer.startWriting() else { throw writer.error ?? Failure(message: "startWriting") }
         writer.startSession(atSourceTime: .zero)
 
         // Feed every track round-robin so the writer can interleave them.
-        let frameCount = fps * seconds
+        let frameCount = frameTimes?.count ?? fps * seconds
         let audioFrames = sampleRate * seconds
         let chunk = 1024
         var nextVideo = 0
@@ -80,7 +105,8 @@ enum SyntheticVideo {
             if nextVideo < frameCount, video.isReadyForMoreMediaData {
                 let buffer = try drawFrame(adaptor, width: width, height: height,
                                            drawing: onTwos ? nextVideo / 2 : nextVideo)
-                guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(nextVideo), timescale: Int32(fps))) else {
+                let pts = frameTimes?[nextVideo] ?? CMTime(value: Int64(nextVideo), timescale: Int32(fps))
+                guard adaptor.append(buffer, withPresentationTime: pts) else {
                     throw writer.error ?? Failure(message: "append video")
                 }
                 nextVideo += 1
