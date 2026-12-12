@@ -193,13 +193,17 @@ public enum InputInspector {
 
     /// The format's PixelAspectRatio extension or, when it has none, the ratio
     /// of the track's display width (`naturalSize`, before the transform) to
-    /// the coded width, if the heights match (some files only carry the
-    /// display size in the track header).
+    /// the picture width, if the heights match (some files only carry the
+    /// display size in the track header). AVFoundation's `naturalSize` is the
+    /// clean aperture × PAR, so the picture is the clean aperture when there is
+    /// one, otherwise the coded frame.
     static func pixelAspectRatio(_ format: CMFormatDescription, naturalSize: CGSize) -> PixelAspectRatio? {
         if hasPixelAspectRatio(format) { return pixelAspectRatio(format) }
         let coded = CMVideoFormatDescriptionGetDimensions(format)
-        guard abs(Double(naturalSize.height) - Double(coded.height)) < 0.5 else { return nil }
-        return PixelAspectRatio.from(displayWidth: Double(naturalSize.width), codedWidth: Int(coded.width))
+        let aperture = cleanAperture(format)
+        let picture = (width: aperture?.width ?? Int(coded.width), height: aperture?.height ?? Int(coded.height))
+        guard abs(Double(naturalSize.height) - Double(picture.height)) < 0.5 else { return nil }
+        return PixelAspectRatio.from(displayWidth: Double(naturalSize.width), codedWidth: picture.width)
     }
 
     private static func hasPixelAspectRatio(_ format: CMFormatDescription) -> Bool {

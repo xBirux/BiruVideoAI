@@ -367,6 +367,24 @@ private func cleanUp(_ source: URL) {
         }
     }
 
+    @Test func squarePixelCleanApertureInventsNoPAR() async throws {
+        // Clean aperture only (no PAR atom): naturalSize reads back 704×480.
+        let source = try await SyntheticVideo.make(width: 720, height: 480, fps: 24, seconds: 1,
+                                                   cleanAperture: (704, 480))
+        defer { cleanUp(source) }
+        let info = try await InputInspector.inspect(source)
+        #expect(info.width == 720 && info.height == 480)
+        #expect(info.pixelAspectRatio == nil)
+        #expect(info.displayWidth == 704 && info.displayHeight == 480)
+        let out = try await export(source, settings(frameRate: .original))
+        let track = try #require(try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first)
+        let format = try #require(try await track.load(.formatDescriptions).first)
+        let coded = CMVideoFormatDescriptionGetDimensions(format)
+        #expect(coded.width == 1440 && coded.height == 960)
+        #expect(InputInspector.pixelAspectRatio(format) == nil)  // none, or 1:1
+        #expect(InputInspector.cleanAperture(format) == CleanAperture(width: 1408, height: 960))
+    }
+
     @Test func decodedSizeMismatchIsReported() async throws {
         let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
         defer { cleanUp(source) }

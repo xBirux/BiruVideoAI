@@ -51,17 +51,27 @@ import Testing
     }
 
     @Test func pixelAspectRatioFallsBackToTrackDisplaySize() throws {
-        func format(par: (Int, Int)?) throws -> CMVideoFormatDescription {
-            let ext: [String: Any]? = par.map { [
-                kCMFormatDescriptionExtension_PixelAspectRatio as String: [
-                    kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing as String: $0.0,
-                    kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing as String: $0.1,
-                ],
-            ] }
+        func format(par: (Int, Int)?, aperture: (Int, Int)? = nil) throws -> CMVideoFormatDescription {
+            var ext: [String: Any] = [:]
+            if let par {
+                ext[kCMFormatDescriptionExtension_PixelAspectRatio as String] = [
+                    kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing as String: par.0,
+                    kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing as String: par.1,
+                ]
+            }
+            if let aperture {
+                ext[kCMFormatDescriptionExtension_CleanAperture as String] = [
+                    kCMFormatDescriptionKey_CleanApertureWidth as String: aperture.0,
+                    kCMFormatDescriptionKey_CleanApertureHeight as String: aperture.1,
+                    kCMFormatDescriptionKey_CleanApertureHorizontalOffset as String: 0,
+                    kCMFormatDescriptionKey_CleanApertureVerticalOffset as String: 0,
+                ]
+            }
             var fd: CMVideoFormatDescription?
             let status = CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_H264,
                                                         width: 720, height: 480,
-                                                        extensions: ext as CFDictionary?, formatDescriptionOut: &fd)
+                                                        extensions: ext.isEmpty ? nil : ext as CFDictionary,
+                                                        formatDescriptionOut: &fd)
             #expect(status == noErr)
             return try #require(fd)
         }
@@ -72,6 +82,13 @@ import Testing
         // The extension wins when present.
         #expect(InputInspector.pixelAspectRatio(try format(par: (8, 9)), naturalSize: anamorphic)
             == PixelAspectRatio(horizontal: 8, vertical: 9))
+        // naturalSize is clean aperture × PAR: square pixels with a 704 px
+        // aperture read back as 704 wide (not 44:45), anamorphic as 704·32/27.
+        #expect(InputInspector.pixelAspectRatio(try format(par: nil, aperture: (704, 480)),
+                                                naturalSize: CGSize(width: 704, height: 480)) == nil)
+        #expect(InputInspector.pixelAspectRatio(try format(par: nil, aperture: (704, 480)),
+                                                naturalSize: CGSize(width: 834.37036, height: 480))
+            == PixelAspectRatio(horizontal: 32, vertical: 27))
         // Square, or heights differ (not a pure horizontal stretch): none.
         #expect(InputInspector.pixelAspectRatio(try format(par: nil), naturalSize: CGSize(width: 720, height: 480)) == nil)
         #expect(InputInspector.pixelAspectRatio(try format(par: nil), naturalSize: CGSize(width: 853, height: 540)) == nil)
