@@ -255,6 +255,18 @@ private func cleanUp(_ source: URL) {
         #expect(abs(facts.videoFrames - 48) <= 2)
     }
 
+    @Test func h264HighProfileOutput() async throws {
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
+        defer { cleanUp(source) }
+        var h264 = settings(frameRate: .original)
+        h264.codec = .h264
+        let out = try await export(source, h264, ext: "mov")
+        let track = try #require(try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first)
+        let format = try #require(try await track.load(.formatDescriptions).first)
+        #expect(CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264)
+        #expect(try await OutputFacts(out).videoFrames == 24)
+    }
+
     @Test func upscalerFactorMustMatchSettings() async throws {
         let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1)
         defer { cleanUp(source) }
