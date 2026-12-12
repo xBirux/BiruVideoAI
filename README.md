@@ -11,7 +11,7 @@
 ![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-M1%20o%20posterior-555)
 ![Notarizada por Apple](https://img.shields.io/badge/notarizada-por%20Apple-2ea44f)
 
-[**⬇︎ Descargar BiruVideoAI**](https://github.com/xBirux/BiruVideoAI/releases/latest)
+[![Descargar para Mac](https://img.shields.io/badge/Descargar_para_Mac-6c4ee6?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/xBirux/BiruVideoAI/releases/latest)
 
 <br>
 
