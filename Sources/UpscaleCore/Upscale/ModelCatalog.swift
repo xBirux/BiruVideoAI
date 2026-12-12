@@ -70,12 +70,18 @@ public enum ModelCatalog {
             if fm.fileExists(atPath: url.path(percentEncoded: false)) { return url }
             searched.append(url.path(percentEncoded: false))
         }
+        #if DEBUG
         if let package = repoPackage(named: fileName + ".mlpackage") {
             return try compileCached(package: package, as: compiled)
         }
         searched.append("Models/\(fileName).mlpackage above \(#filePath)")
+        #endif
         throw ModelCatalogError.notFound(model: fileName, searched: searched)
     }
+
+    #if DEBUG
+    // Development and tests only: release builds must not embed this file's absolute
+    // path (`#filePath`), which would leak the build machine's folders.
 
     /// Walks up from this source file looking for `Models/<name>`.
     private static func repoPackage(named name: String) -> URL? {
@@ -107,4 +113,5 @@ public enum ModelCatalog {
         }
         return cached
     }
+    #endif
 }

@@ -29,7 +29,16 @@ for f in Assets.car AppIcon.icns; do
     [ -s "$APP/Contents/Resources/$f" ] || { echo "error: actool did not produce $f" >&2; exit 1; }
 done
 
+# Nothing shipped may carry this machine's paths: they include the user name (and,
+# here, an email in the folder name). Debug-map entries name every object file and
+# source path, so strip them before the check.
+strip -S "$APP/Contents/MacOS/BiruVideoAI"
+
 cp Models/LICENSE-Real-ESRGAN.txt Models/LICENSE-Real-CUGAN.txt "$APP/Contents/Resources/"
+if LC_ALL=C grep -rlaF "$HOME/" "$APP" >&2; then
+    echo "error: the files above contain a path under \$HOME" >&2
+    exit 1
+fi
 
 codesign --force --sign - --deep "$APP"
 codesign --verify --deep --strict "$APP"
