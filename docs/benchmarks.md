@@ -53,7 +53,9 @@ El ×2 nativo además se ahorra el intermedio ×4 y el Lanczos, así que la cifr
 
 **Regla de reserva para ×4: no se activa.** El plan pedía usar AnimeV3 para *Anime* ×4 si el 4× de Real-CUGAN no convertía con PSNR > 40 dB o tardaba más de 3× por tesela que el 2×. Convierte con 53,6–63,3 dB y tarda ≈1,4× el 2× (13,8 frente a 9,9 ms), así que *Anime* ×4 usa `AnimeCUGAN4x`.
 
-**Costuras.** Real-CUGAN calcula medias globales por tesela (bloques SE), así que se comprobó el teselado: en un fotograma real de 624×480 a ×2, la salida por teselas en Core ML (ANE) frente al fotograma completo en PyTorch da **45,29 dB**, sin costuras visibles en zonas de color plano.
+**Costuras.** Real-CUGAN calcula medias globales por tesela (bloques SE), así que se comprobó el teselado: en un fotograma real de 624×480 a ×2, la salida por teselas en Core ML (ANE) frente al fotograma completo en PyTorch da **45,29 dB**, sin costuras visibles en zonas de color plano. A ×4 (`AnimeCUGAN4x`, mismo fotograma) da **45,06 dB**; el salto de tono medio entre teselas es inferior a 1/255, sin costuras visibles.
+
+**Exportación real (medida).** DVDRip de anime 624×480 a 25 fps, ×2, sin interpolación, deduplicación activada, 120 s de reloj (`upscale-bench --max-seconds 120`): *Anime* (Real-CUGAN) **22,5 fps** (≈ 27 min por episodio de 24 min) frente a *Anime (suave)* (AnimeV3) **18,8 fps** (≈ 32 min).
 
 ## Conclusiones
 
