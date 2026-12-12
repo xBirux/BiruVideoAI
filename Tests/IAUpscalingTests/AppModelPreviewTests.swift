@@ -1,0 +1,207 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import IAUpscaling
+import UpscaleCore
+
+/// The preview state machine on real (synthetic) files. Settings use scale
+/// `.off` and original frames unless a test needs a slow render, so no Core ML
+/// model is loaded.
+@MainActor @Suite struct AppModelPreviewTests {
+    private func model(upscaler: (any FrameUpscaler)? = nil) -> AppModel {
+        let model = AppModel(previewFiles: TestClip.previewFiles(), previewUpscaler: upscaler)
+        model.settings.scale = .off
+        return model
+    }
+
+    /// Polls `condition` every 10 ms for up to `timeout`.
+    private func waitUntil(_ timeout: Duration = .seconds(30), _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw TestClip.Failure(message: "timed out") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func waitForEnd(of model: AppModel) async throws {
+        try await waitUntil { !model.previewState.isRendering }
+        await model.waitForPreviews()
+    }
+
+    @Test func openSetsTheDefaultWindowAndTheStageFrame() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 30))
+        #expect(model.previewStart == 3)
+        #expect(model.previewDuration == 20)
+        #expect(model.previewState == .idle)
+        #expect(model.stageFrame != nil)
+        #expect(model.estimatedExportDuration == nil)
+        model.previewStart = 25
+        #expect(model.previewStart == 10)  // clamped: the window ends at 30 s
+    }
+
+    @Test func renderGivesAReadyClipTheExportedWindowAndAnEstimate() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 30))
+        model.previewStart = 25  // → 10
+        model.renderPreview()
+        #expect(model.previewState.isRendering)
+        try await waitForEnd(of: model)
+
+        guard case let .ready(clipURL, range) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        #expect(range.start.seconds == 10)
+        #expect(abs(range.end.seconds - 30) < 0.05)
+        #expect(FileManager.default.fileExists(atPath: clipURL.path(percentEncoded: false)))
+        #expect(model.previewFiles.contents().map(\.lastPathComponent) == [clipURL.lastPathComponent])
+        #expect(try await TestClip.frameCount(clipURL) == 480)
+        #expect(model.measuredSpeed != nil)
+        #expect(model.estimatedExportDuration != nil)
+    }
+
+    @Test func aRawWindowPastTheEndIsClampedByThePipeline() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 30))
+        model.renderPreview(window: CMTimeRange(start: CMTime(value: 25, timescale: 1),
+                                                duration: CMTime(value: 20, timescale: 1)))
+        try await waitForEnd(of: model)
+        guard case let .ready(clipURL, range) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        // The exported window as the pipeline read it, not the request.
+        #expect(range.start.seconds == 25)
+        #expect(abs(range.end.seconds - 30) < 0.05)
+        #expect(try await TestClip.frameCount(clipURL) == 120)
+        #expect(model.measuredSpeed != nil)
+    }
+
+    @Test func aShortVideoIsPreviewedEntirely() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 4))
+        #expect(model.previewStart == 0)
+        #expect(model.previewDuration == 4)
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        guard case let .ready(clipURL, range) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        #expect(range.start == .zero)
+        #expect(abs(range.duration.seconds - 4) < 0.05)
+        #expect(try await TestClip.frameCount(clipURL) == 96)
+    }
+
+    @Test func aSettingsChangeDeletesTheReadyClipAndTheEstimate() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 6))
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        guard case let .ready(clipURL, _) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        model.settings.quality = .max
+        #expect(model.previewState == .idle)
+        #expect(!FileManager.default.fileExists(atPath: clipURL.path(percentEncoded: false)))
+        #expect(model.estimatedExportDuration == nil)
+        #expect(model.previewFiles.contents().isEmpty)
+    }
+
+    @Test func movingTheWindowDeletesTheClipButKeepsTheMeasuredSpeed() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 30))
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        #expect(model.estimatedExportDuration != nil)
+        model.previewStart = 0
+        #expect(model.previewState == .idle)
+        #expect(model.previewFiles.contents().isEmpty)
+        // The speed belongs to the settings, not to the window position.
+        #expect(model.estimatedExportDuration != nil)
+    }
+
+    @Test func aSettingsChangeMidRenderCancelsAndLeavesNoFiles() async throws {
+        let model = model(upscaler: SlowX2Upscaler())
+        model.settings.scale = .x2
+        await model.open(try await TestClip.make(seconds: 30))
+        model.renderPreview()
+        try await waitUntil {
+            if case let .rendering(fraction) = model.previewState { fraction > 0 } else { false }
+        }
+        #expect(!model.previewFiles.contents().isEmpty)  // the `.partial` is being written
+        model.settings.dedupe.toggle()
+        #expect(model.previewState == .idle)
+        await model.waitForPreviews()
+        // A late progress report or the finished render must not revive it.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.previewState == .idle)
+        #expect(model.previewFiles.contents().isEmpty)
+        #expect(model.estimatedExportDuration == nil)
+    }
+
+    @Test func cancelPreviewMidRenderLeavesNoFiles() async throws {
+        let model = model(upscaler: SlowX2Upscaler())
+        model.settings.scale = .x2
+        await model.open(try await TestClip.make(seconds: 30))
+        model.renderPreview()
+        try await waitUntil {
+            if case let .rendering(fraction) = model.previewState { fraction > 0 } else { false }
+        }
+        model.cancelPreview()
+        #expect(model.previewState == .idle)
+        await model.waitForPreviews()
+        #expect(model.previewState == .idle)
+        #expect(model.previewFiles.contents().isEmpty)
+    }
+
+    @Test func aNewRenderReplacesTheRunningOne() async throws {
+        let model = model(upscaler: SlowX2Upscaler(delay: .milliseconds(2)))
+        model.settings.scale = .x2
+        await model.open(try await TestClip.make(seconds: 6))
+        model.renderPreview()
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        guard case let .ready(clipURL, _) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        #expect(model.previewFiles.contents().map(\.lastPathComponent) == [clipURL.lastPathComponent])
+    }
+
+    @Test func openingAnotherVideoDeletesThePreview() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(seconds: 6))
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        await model.open(try await TestClip.make(seconds: 8))
+        #expect(model.previewState == .idle)
+        #expect(model.previewFiles.contents().isEmpty)
+        #expect(model.estimatedExportDuration == nil)
+        #expect(model.previewDuration == 8)
+    }
+
+    @Test func discardPreviewsStopsTheRenderAndEmptiesTheDirectory() async throws {
+        let model = model(upscaler: SlowX2Upscaler())
+        model.settings.scale = .x2
+        await model.open(try await TestClip.make(seconds: 30))
+        model.renderPreview()
+        try await waitUntil { !model.previewFiles.contents().isEmpty }
+        await model.discardPreviews()
+        #expect(model.previewState == .idle)
+        #expect(model.previewFiles.contents().isEmpty)
+    }
+
+    @Test func aPlanErrorBlocksThePreview() async throws {
+        let model = model()
+        await model.open(try await TestClip.make(fps: 60, seconds: 1))
+        #expect(model.canRenderPreview)
+        model.settings.frameRate = .fps60  // not higher than the source's 60 fps
+        #expect(!model.canRenderPreview)
+        model.renderPreview()
+        #expect(model.previewState == .idle)
+        #expect(model.previewFiles.contents().isEmpty)
+    }
+}

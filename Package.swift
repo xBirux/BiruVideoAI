@@ -14,5 +14,6 @@ let package = Package(
         .executableTarget(name: "IAUpscaling", dependencies: ["UpscaleCore"]),
         .executableTarget(name: "UpscaleBench", dependencies: ["UpscaleCore"]),
         .testTarget(name: "UpscaleCoreTests", dependencies: ["UpscaleCore"]),
+        .testTarget(name: "IAUpscalingTests", dependencies: ["IAUpscaling", "UpscaleCore"]),
     ]
 )

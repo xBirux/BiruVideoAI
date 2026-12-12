@@ -1,4 +1,5 @@
 import AppKit
+import CoreMedia
 import Foundation
 import Observation
 import UpscaleCore
@@ -10,7 +11,7 @@ extension ExportSettings {
 }
 
 /// The window's state. Thin over `UpscaleCore`: inspection, frame grabs,
-/// preview upscaling and export all run off the main actor.
+/// preview renders and export all run off the main actor.
 @Observable @MainActor
 final class AppModel {
     // MARK: Input
@@ -26,7 +27,11 @@ final class AppModel {
     var settings = ExportSettings.appDefaults {
         didSet {
             if settings.model != oldValue.model { settings.applyModelDefaults(previous: oldValue.model) }
-            if settings.model != oldValue.model || settings.scale != oldValue.scale { discardAfter() }
+            // The preview and its measured speed belong to the old settings.
+            if settings != oldValue {
+                cancelPreview()
+                measuredSpeed = nil
+            }
         }
     }
 
@@ -39,24 +44,66 @@ final class AppModel {
 
     // MARK: Preview
 
-    /// Preview position in seconds.
-    var previewTime: Double = 0 {
-        didSet { if previewTime != afterKey?.time { discardAfter() } }
+    /// Start of the preview window in seconds, clamped so the window lies in
+    /// the video. Moving it discards the preview.
+    var previewStart: Double {
+        get { storedPreviewStart }
+        set {
+            let clamped = PreviewWindow.clampStart(newValue, total: inputSeconds, length: previewLength)
+            guard clamped != storedPreviewStart else { return }
+            storedPreviewStart = clamped
+            cancelPreview()
+            scheduleStageFrame(debounce: true)
+        }
     }
-    private(set) var before: CGImage?
-    private(set) var after: CGImage?
-    private(set) var isPreviewing = false
-    private(set) var previewError: String?
-    private var beforeKey: FrameKey?
-    private var afterKey: PreviewKey?
-    @ObservationIgnored private let renderer = PreviewRenderer()
+    private var storedPreviewStart: Double = 0
 
-    /// The preview can run (a 4× preview of a source beyond 8K output is refused).
-    var canPreview: Bool {
-        guard input != nil, !isPreviewing, !isExporting else { return false }
-        if case .failure(.tooLarge) = plan { return false }
+    /// `min(20, input duration)`.
+    var previewDuration: Double { PreviewWindow.duration(total: inputSeconds, length: previewLength) }
+
+    private(set) var previewState: PreviewState = .idle
+
+    /// The original frame at `previewStart` (debounced while the window moves),
+    /// shown on the stage before a preview exists.
+    private(set) var stageFrame: CGImage?
+    /// Why the stage frame could not be read.
+    private(set) var stageError: String?
+
+    /// Speed of the last finished preview with the current input and settings.
+    private(set) var measuredSpeed: PreviewSpeed?
+
+    /// Time the full export should take, from the measured preview speed; `nil`
+    /// without a measured preview.
+    var estimatedExportDuration: Duration? {
+        guard let input, let measuredSpeed else { return nil }
+        return measuredSpeed.estimatedDuration(for: input)
+    }
+
+    /// A preview can be rendered (not while exporting, not for an invalid plan).
+    var canRenderPreview: Bool {
+        guard input != nil, !isExporting, case .success = plan else { return false }
         return true
     }
+
+    /// Window length (20 s; `--selftest-preview --seconds` changes it).
+    @ObservationIgnored var previewLength = PreviewWindow.defaultLength
+    @ObservationIgnored let previewFiles: PreviewFiles
+    /// Tests only: replaces the real upscaler in preview renders.
+    @ObservationIgnored private let previewUpscaler: (any FrameUpscaler)?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var previewID: UUID?
+    /// The clip of the current render or ready preview (deleted with it).
+    @ObservationIgnored private var previewClipURL: URL?
+    /// Every preview task not yet finished, cancelled ones included.
+    @ObservationIgnored private var pendingPreviews: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var stageTask: Task<Void, Never>?
+
+    init(previewFiles: PreviewFiles = .standard, previewUpscaler: (any FrameUpscaler)? = nil) {
+        self.previewFiles = previewFiles
+        self.previewUpscaler = previewUpscaler
+    }
+
+    private var inputSeconds: Double { max(input?.duration.seconds ?? 0, 0) }
 
     // MARK: Export
 
@@ -103,8 +150,9 @@ final class AppModel {
         if settings.frameRate != .original, settings.frameRate.outputRate(source: info.fps) == nil {
             settings.frameRate = .original
         }
-        previewTime = Self.initialPreviewTime(for: info)
-        await loadBeforeFrame()
+        storedPreviewStart = PreviewWindow.defaultStart(total: inputSeconds, length: previewLength)
+        scheduleStageFrame(debounce: false)
+        await stageTask?.value
     }
 
     /// Shows an open panel and opens the chosen video.
@@ -114,76 +162,129 @@ final class AppModel {
     }
 
     private func resetOutputState() {
-        before = nil
-        after = nil
-        beforeKey = nil
-        afterKey = nil
-        previewError = nil
+        cancelPreview()
+        measuredSpeed = nil
+        stageTask?.cancel()
+        stageTask = nil
+        stageFrame = nil
+        stageError = nil
+        storedPreviewStart = 0
         progress = nil
         exportedURL = nil
         exportWarnings = []
         exportError = nil
     }
 
-    /// 10 % into the clip (the first frame is often black), at most 10 s.
-    private static func initialPreviewTime(for info: InputInfo) -> Double {
-        let duration = max(info.duration.seconds, 0)
-        return min(duration * 0.1, 10)
-    }
-
     // MARK: - Preview
 
-    /// Loads the original frame at `previewTime` for the "before" side.
-    func loadBeforeFrame() async {
+    /// Renders the preview window to a temp clip with the current settings,
+    /// replacing (and deleting) any previous preview. `window` overrides the
+    /// timeline window with a raw source range, which the pipeline clamps to
+    /// the video (`--selftest-preview --start`); the ready state always
+    /// carries the range the pipeline actually exported.
+    func renderPreview(window: CMTimeRange? = nil) {
+        guard canRenderPreview, let input else { return }
+        cancelPreview()
+        let clipURL: URL
+        do {
+            clipURL = try previewFiles.newClipURL()
+        } catch {
+            previewState = .failed("No se pudo crear el archivo temporal: \(Self.describe(error))")
+            return
+        }
+        let id = UUID()
+        let pipeline = VideoPipeline(
+            input: input, settings: settings, destination: clipURL,
+            range: window ?? PreviewWindow.range(start: previewStart, total: inputSeconds, length: previewLength,
+                                                 timeScale: input.timeScale),
+            upscaler: previewUpscaler)
+        let files = previewFiles
+        previewID = id
+        previewClipURL = clipURL
+        previewState = .rendering(fraction: 0)
+
+        let task = Task {
+            let clock = ContinuousClock()
+            let started = clock.now
+            do {
+                _ = try await pipeline.run { [weak self] p in
+                    Task { @MainActor in
+                        guard let self, self.previewID == id, self.previewState.isRendering else { return }
+                        self.previewState = .rendering(fraction: min(max(p.fraction, 0), 1))
+                    }
+                }
+                let wallTime = clock.now - started
+                // Cancelled (settings, window or input changed) after the file was written.
+                guard previewID == id, !Task.isCancelled, let range = pipeline.range else {
+                    files.remove(clipURL)
+                    return
+                }
+                previewState = .ready(clipURL: clipURL, range: range)
+                measuredSpeed = PreviewSpeed(window: range, fps: input.fps, wallTime: wallTime)
+            } catch {
+                // The pipeline already deleted its `.partial`; make sure of it.
+                files.remove(pipeline.temporaryURL)
+                files.remove(clipURL)
+                guard previewID == id, !(error is CancellationError) else { return }
+                previewID = nil
+                previewClipURL = nil
+                previewState = .failed("No se pudo generar la vista previa: \(Self.describe(error))")
+            }
+        }
+        previewTask = task
+        pendingPreviews[id] = task
+        Task {
+            await task.value
+            pendingPreviews[id] = nil
+        }
+    }
+
+    /// Stops a running render and deletes the current preview clip (rendering
+    /// or ready). The state goes back to `.idle`.
+    func cancelPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        previewID = nil
+        if let previewClipURL { previewFiles.remove(previewClipURL) }
+        previewClipURL = nil
+        if previewState != .idle { previewState = .idle }
+    }
+
+    /// Waits until every preview render started so far (cancelled ones
+    /// included) has stopped and cleaned up after itself.
+    func waitForPreviews() async {
+        for task in Array(pendingPreviews.values) { await task.value }
+    }
+
+    /// On quit: cancel the preview, wait for its render to stop, empty the
+    /// temp directory.
+    func discardPreviews() async {
+        cancelPreview()
+        await waitForPreviews()
+        previewFiles.clear()
+    }
+
+    /// Loads `stageFrame` for `previewStart`, after a short pause when the
+    /// window is being dragged.
+    private func scheduleStageFrame(debounce: Bool) {
+        stageTask?.cancel()
         guard let input else { return }
-        let key = FrameKey(url: input.url, time: previewTime)
-        guard key != beforeKey else { return }
-        do {
-            let frame = try await PreviewRenderer.frame(of: input, at: key.time)
-            guard currentFrameKey == key else { return }
-            before = frame.image
-            beforeKey = key
-            previewError = nil
-        } catch {
-            guard currentFrameKey == key else { return }
-            previewError = "No se pudo leer el fotograma: \(Self.describe(error))"
+        let seconds = previewStart
+        stageTask = Task {
+            if debounce {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+            }
+            do {
+                let frame = try await StageImage.frame(of: input, at: seconds)
+                guard !Task.isCancelled, self.input == input, previewStart == seconds else { return }
+                stageFrame = frame.image
+                stageError = nil
+            } catch {
+                guard !Task.isCancelled, self.input == input, previewStart == seconds else { return }
+                stageError = "No se pudo leer el fotograma: \(Self.describe(error))"
+            }
         }
-    }
-
-    /// Upscales the frame at `previewTime` with the current model and scale.
-    func generatePreview() async {
-        guard let input, canPreview else { return }
-        let key = PreviewKey(frame: FrameKey(url: input.url, time: previewTime),
-                             model: settings.model, scale: settings.scale)
-        isPreviewing = true
-        previewError = nil
-        defer { isPreviewing = false }
-        do {
-            let result = try await renderer.render(input, at: key.frame.time, model: key.model, scale: key.scale)
-            // Settings or position changed while rendering: the result is stale.
-            guard currentPreviewKey == key else { return }
-            before = result.before.image
-            beforeKey = key.frame
-            // With scale "No" the after side is the original itself.
-            after = result.after?.image ?? result.before.image
-            afterKey = key
-        } catch {
-            guard currentPreviewKey == key else { return }
-            previewError = "No se pudo generar la vista previa: \(Self.describe(error))"
-        }
-    }
-
-    private var currentFrameKey: FrameKey? {
-        input.map { FrameKey(url: $0.url, time: previewTime) }
-    }
-
-    private var currentPreviewKey: PreviewKey? {
-        currentFrameKey.map { PreviewKey(frame: $0, model: settings.model, scale: settings.scale) }
-    }
-
-    private func discardAfter() {
-        if after != nil { after = nil }
-        afterKey = nil
     }
 
     // MARK: - Export
@@ -200,6 +301,8 @@ final class AppModel {
             exportError = "Elige un nombre distinto del vídeo original."
             return
         }
+        // Both would compete for the GPU; a finished preview stays.
+        if previewState.isRendering { cancelPreview() }
         let settings = settings
         let id = UUID()
         exportID = id
@@ -267,17 +370,4 @@ final class AppModel {
             error.localizedDescription
         }
     }
-}
-
-private struct FrameKey: Equatable {
-    let url: URL
-    let time: Double
-}
-
-private struct PreviewKey: Equatable {
-    let frame: FrameKey
-    let model: UpscaleModel
-    let scale: ScaleOption
-
-    var time: Double { frame.time }
 }

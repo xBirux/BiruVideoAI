@@ -1,6 +1,5 @@
+import AVFoundation
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 import UpscaleCore
 
 /// Hidden command-line diagnostics, run from `App.init()` before any UI.
@@ -60,33 +59,121 @@ enum SelfTest {
         }
     }
 
-    /// `--selftest-preview <input> <after.png> [--seconds S] [--scale 2|4|off]`: the
-    /// preview path (frame grab + real upscaler), writing the "after" image.
+    /// `--selftest-preview <input> <out.mp4> [--start S] [--seconds 20]`: the
+    /// app's preview flow (`AppModel.open` → `renderPreview`) with the app's
+    /// default settings and the real models; the clip is copied to `out.mp4`.
+    /// Without `--start` the window is the app's default one; `--start S`
+    /// renders `S … S + seconds` as the pipeline clamps it to the video.
     static func preview(_ args: [String]) -> Never {
         guard args.count >= 2 else {
-            fail("uso: --selftest-preview <entrada> <despues.png> [--seconds S] [--scale 2|4|off]", code: 2)
+            fail("uso: --selftest-preview <entrada> <salida.mp4> [--start S] [--seconds 20]", code: 2)
         }
-        let input = URL(filePath: args[0]), png = URL(filePath: args[1])
-        let seconds = option("--seconds", in: args).flatMap(Double.init) ?? 0.5
-        let scale: ScaleOption = switch option("--scale", in: args) {
-        case "4": .x4
-        case "off": .off
-        default: .x2
+        let input = URL(filePath: args[0]), output = URL(filePath: args[1])
+        let start = option("--start", in: args).map { value -> Double in
+            guard let start = Double(value) else { fail("--start: \(value)", code: 2) }
+            return start
         }
-        run {
-            let info = try await InputInspector.inspect(input)
-            let clock = ContinuousClock()
-            let start = clock.now
-            let result = try await PreviewRenderer().render(info, at: seconds, model: .anime, scale: scale)
-            let after = result.after ?? result.before
-            print("antes: \(result.before.image.width)×\(result.before.image.height) · después: "
-                  + "\(after.image.width)×\(after.image.height) · \(clock.now - start)")
-            guard let dest = CGImageDestinationCreateWithURL(png as CFURL, UTType.png.identifier as CFString, 1, nil)
-            else { throw CocoaError(.fileWriteUnknown) }
-            CGImageDestinationAddImage(dest, after.image, nil)
-            guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
-            print("escrito: \(png.path(percentEncoded: false))")
+        let seconds = option("--seconds", in: args).map { value -> Double in
+            guard let seconds = Double(value), seconds > 0 else { fail("--seconds: \(value)", code: 2) }
+            return seconds
+        } ?? PreviewWindow.defaultLength
+        run { try await previewFlow(input: input, output: output, start: start, seconds: seconds) }
+    }
+
+    @MainActor
+    private static func previewFlow(input: URL, output: URL, start: Double?, seconds: Double) async throws {
+        let model = AppModel()
+        model.previewLength = seconds
+        await model.open(input)
+        if let error = model.inputError { throw SelfTestError(message: error) }
+        guard let info = model.input else { throw SelfTestError(message: "no se abrió la entrada") }
+        print("entrada: \(input.lastPathComponent) · \(DisplayFormat.inputLine(info))")
+        print("ajustes: \(model.settings)")
+        // `--start` goes to the pipeline as is (it clamps a window past the
+        // end); without it, the timeline's default window.
+        let window = start.map {
+            CMTimeRange(start: CMTime(seconds: $0, preferredTimescale: 600),
+                        duration: CMTime(seconds: seconds, preferredTimescale: 600))
         }
+        if let window {
+            print("ventana pedida: \(window.start.seconds) s + \(window.duration.seconds) s")
+        } else {
+            print("ventana pedida: \(model.previewStart) s + \(model.previewDuration) s (por defecto)")
+        }
+
+        let clock = ContinuousClock()
+        let began = clock.now
+        model.renderPreview(window: window)
+        var lastPrinted = -1
+        while case let .rendering(fraction) = model.previewState {
+            let percent = Int(fraction * 100)
+            if percent / 10 != lastPrinted / 10 {
+                print("progreso: \(percent) %")
+                lastPrinted = percent
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let wall = clock.now - began
+        switch model.previewState {
+        case let .ready(clipURL, range):
+            print("ventana: \(range.start.seconds) s … \(range.end.seconds) s (\(range.duration.seconds) s)")
+            let facts = try await clipFacts(clipURL)
+            print("clip: \(facts.duration) s · \(facts.frames) fotogramas · \(facts.width)×\(facts.height) · "
+                  + "audio: \(facts.audioTracks) · \(wall)")
+            if let speed = model.measuredSpeed {
+                print(String(format: "velocidad: %.1f fps de origen", speed.sourceFramesPerSecond))
+            }
+            if let estimate = model.estimatedExportDuration {
+                print("exportación completa estimada: \(DisplayFormat.clock(Double(estimate.components.seconds)))")
+            }
+            let fm = FileManager.default
+            if fm.fileExists(atPath: output.path(percentEncoded: false)) { try fm.removeItem(at: output) }
+            try fm.copyItem(at: clipURL, to: output)
+            print("escrito: \(output.path(percentEncoded: false))")
+            model.cancelPreview()
+            await model.waitForPreviews()
+            let left = fm.fileExists(atPath: clipURL.path(percentEncoded: false))
+            print("temporal borrado: \(left ? "NO" : "sí")")
+            if left { throw SelfTestError(message: "el clip temporal sigue en disco") }
+        case let .failed(message):
+            throw SelfTestError(message: message)
+        default:
+            throw SelfTestError(message: "estado inesperado: \(model.previewState)")
+        }
+    }
+
+    private struct SelfTestError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private struct ClipFacts {
+        let duration: Double
+        let frames: Int
+        let width: Int
+        let height: Int
+        let audioTracks: Int
+    }
+
+    /// Counts the clip's video samples and reads its duration and size.
+    private nonisolated static func clipFacts(_ url: URL) async throws -> ClipFacts {
+        let asset = AVURLAsset(url: url)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+            throw SelfTestError(message: "el clip no tiene vídeo")
+        }
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        let size = try await video.load(.naturalSize)
+        let duration = try await asset.load(.duration).seconds
+        let reader = try AVAssetReader(asset: asset)
+        let out = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        reader.add(out)
+        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+        var frames = 0
+        while let sample = out.copyNextSampleBuffer() {
+            if CMSampleBufferGetNumSamples(sample) > 0 { frames += 1 }
+        }
+        return ClipFacts(duration: duration, frames: frames, width: Int(size.width), height: Int(size.height),
+                         audioTracks: audio.count)
     }
 
     // MARK: - Helpers

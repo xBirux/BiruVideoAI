@@ -28,52 +28,84 @@ struct ContentView: View {
     }
 }
 
-/// Before/after comparison plus the time slider and "Generar vista".
+/// Minimal stage (Task 3 replaces the layout): the original frame at the
+/// window start, the render progress, or the comparison player; below it the
+/// window slider and "Vista previa (20 s)" / "Cancelar".
 private struct PreviewSection: View {
     @Bindable var model: AppModel
 
     var body: some View {
         VStack(spacing: 0) {
-            BeforeAfterView(before: model.before, after: model.after, isBusy: model.isPreviewing,
-                            hasInput: model.input != nil)
+            stage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minHeight: 240)
+                .background(.black)
+                .clipped()
             Divider()
             timeline
         }
-        // Debounced: load the original frame once the slider rests.
-        .task(id: model.previewTime) {
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            await model.loadBeforeFrame()
+    }
+
+    @ViewBuilder private var stage: some View {
+        if let input = model.input, case let .ready(clipURL, range) = model.previewState {
+            ComparePlayerView(source: input.url, sourceRange: range, processed: clipURL)
+        } else {
+            ZStack {
+                if let frame = model.stageFrame {
+                    Image(decorative: frame, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    Text(model.input == nil ? "Abre un vídeo para ver la vista previa" : "Cargando fotograma…")
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                if case let .rendering(fraction) = model.previewState {
+                    ProgressView(value: fraction) {
+                        Text("Procesando vista previa…")
+                    }
+                    .frame(width: 260)
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityLabel("Progreso de la vista previa")
+                }
+            }
         }
     }
 
     private var timeline: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let total = max(model.input?.duration.seconds ?? 0, 0)
+        let latest = max(total - model.previewDuration, 0)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                Slider(value: $model.previewTime, in: 0...max(model.input?.duration.seconds ?? 0, 0.01))
-                    .disabled(model.input == nil || model.isExporting)
-                    .accessibilityLabel("Posición de la vista previa")
-                Text(DisplayFormat.timecode(model.previewTime))
+                Slider(value: $model.previewStart, in: 0...max(latest, 0.01))
+                    .disabled(model.input == nil || model.isExporting || latest == 0)
+                    .accessibilityLabel("Inicio de la vista previa")
+                Text("\(DisplayFormat.timecode(model.previewStart)) – "
+                     + DisplayFormat.timecode(model.previewStart + model.previewDuration))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 64, alignment: .trailing)
-                Button {
-                    Task { await model.generatePreview() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if model.isPreviewing { ProgressView().controlSize(.small) }
-                        Text("Generar vista")
-                    }
+                    .fixedSize()
+                if model.previewState.isRendering {
+                    Button("Cancelar") { model.cancelPreview() }
+                        .accessibilityLabel("Cancelar la vista previa")
+                } else {
+                    Button("Vista previa (20 s)") { model.renderPreview() }
+                        .disabled(!model.canRenderPreview)
+                        .accessibilityLabel("Generar vista previa de 20 segundos")
                 }
-                .disabled(!model.canPreview)
             }
-            if let error = model.previewError {
+            if case let .failed(message) = model.previewState {
+                Label(message, systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+            } else if let error = model.stageError {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(.red)
                     .font(.callout)
-            } else if model.input != nil, model.settings.scale == .off {
-                Label("Con Escala «No» no hay reescalado que mostrar; la vista previa no incluye la interpolación.",
-                      systemImage: "info.circle")
+            } else if let estimate = model.estimatedExportDuration {
+                Label("Exportación estimada: ≈ \(DisplayFormat.clock(Double(estimate.components.seconds)))", systemImage: "clock")
                     .foregroundStyle(.secondary)
                     .font(.callout)
             }

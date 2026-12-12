@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Notifier.isAvailable { UNUserNotificationCenter.current().delegate = self }
+        // Leftovers of a previous run that did not quit cleanly.
+        model.previewFiles.clear()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -62,17 +64,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Quitting mid-export cancels it first, so no `.partial` file is left behind.
+    /// Every quit stops a running preview render and empties the preview temp
+    /// directory before the app exits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard model.isExporting else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = "Hay una exportación en curso"
-        alert.informativeText = "Si sales ahora, se cancelará y se descartará el archivo a medias."
-        alert.addButton(withTitle: "Seguir exportando")
-        alert.addButton(withTitle: "Cancelar y salir")
-        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        model.cancel()
+        if model.isExporting {
+            let alert = NSAlert()
+            alert.messageText = "Hay una exportación en curso"
+            alert.informativeText = "Si sales ahora, se cancelará y se descartará el archivo a medias."
+            alert.addButton(withTitle: "Seguir exportando")
+            alert.addButton(withTitle: "Cancelar y salir")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            model.cancel()
+        }
         Task {
             await model.waitForExport()
+            await model.discardPreviews()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
