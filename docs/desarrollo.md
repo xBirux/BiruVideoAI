@@ -120,7 +120,7 @@ automáticamente, el icono y la imagen para compartir (1280×640). Los valores p
 están pensados para el [tráiler de *Sintel*](https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4)
 (Blender Foundation, CC BY 3.0); con otro vídeo, ajusta `START`, `COMPARE_AT` y `CROP`
 (ver `scripts/readme_images.sh`). Si la ventana pierde el foco durante una captura, el
-script la repite.
+script la repite; `make readme-images-test` comprueba esos reintentos sin abrir la app.
 
 ## Estructura del proyecto
 

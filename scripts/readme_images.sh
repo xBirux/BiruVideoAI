@@ -14,8 +14,10 @@ VIDEO=${1:?uso: scripts/readme_images.sh <vídeo>}
 START=${START:-30.5}
 COMPARE_AT=${COMPARE_AT:-13.4}
 CROP=${CROP:-330,62,340,230}
-APP=build/BiruVideoAI.app
-OUT=docs/images
+APP=${APP:-build/BiruVideoAI.app}
+OUT=${OUT:-docs/images}
+# Tests only: stop after the window captures (scripts/tests/test_readme_images.sh).
+CAPTURES_ONLY=${CAPTURES_ONLY:-}
 
 [[ -d $APP ]] || { echo "Falta $APP: ejecuta antes 'make app'." >&2; exit 1; }
 [[ -f $VIDEO ]] || { echo "No existe el vídeo: $VIDEO" >&2; exit 1; }
@@ -23,10 +25,13 @@ VIDEO=$(cd "$(dirname "$VIDEO")" && pwd)/$(basename "$VIDEO")
 # A plain path would make AppKit open it as a document and skip the window.
 VIDEO_URL=$(python3 -c 'import sys, urllib.parse; print("file://" + urllib.parse.quote(sys.argv[1]))' "$VIDEO")
 
+# Every demo this run starts carries `--ui-demo <url>` on its command line, so the
+# cleanup finds them all, including ones whose pid never got reported (an error,
+# a timeout).
+DEMO_PATTERN=$(python3 -c 'import re, sys; print(re.escape("--ui-demo " + sys.argv[1]))' "$VIDEO_URL")
 TMP=$(mktemp -d)
-PIDS=()
 cleanup() {
-    for pid in "${PIDS[@]:-}"; do [[ -n $pid ]] && kill "$pid" 2>/dev/null || true; done
+    pkill -f -- "$DEMO_PATTERN" 2>/dev/null || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -49,6 +54,7 @@ capture_once() {
     local file=$1 state=$2 appearance=$3 shadow=$4
     shift 4
     local log=$TMP/$file.log
+    rm -f "$log"  # `open --stdout` appends: a retry must not read the last attempt's line
     open -n "$APP" --stdout "$log" --stderr "$log" \
         --args --ui-demo "$VIDEO_URL" "$state" --appearance "$appearance" --start "$START" "$@"
     local line=""
@@ -61,7 +67,6 @@ capture_once() {
     local window pid
     window=$(sed -E 's/.*window=([0-9]+).*/\1/' <<<"$line")
     pid=$(sed -E 's/.*pid=([0-9]+).*/\1/' <<<"$line")
-    PIDS+=("$pid")
     [[ $window != 0 ]] || { echo "La demo no abrió su ventana ($state)." >&2; exit 1; }
     if [[ $line != *"active=true"* ]]; then
         kill "$pid" 2>/dev/null || true
@@ -69,7 +74,7 @@ capture_once() {
     fi
     local flags=(-x -l "$window")
     [[ $shadow == yes ]] || flags+=(-o)
-    screencapture "${flags[@]}" "$OUT/$file"
+    screencapture "${flags[@]}" "$OUT/$file" || { echo "No se pudo capturar la ventana ($state)." >&2; exit 1; }
     kill "$pid" 2>/dev/null || true
     echo "  $OUT/$file"
 }
@@ -79,6 +84,7 @@ capture app.png ready dark yes
 capture paso-1-abrir.png loaded dark no
 capture paso-2-vista-previa.png ready dark no
 capture paso-3-exportar.png exporting dark no
+[[ -z $CAPTURES_ONLY ]] || exit 0
 
 echo "Antes y después…"
 "$APP/Contents/MacOS/BiruVideoAI" --selftest-preview "$VIDEO" "$TMP/after.mp4" \

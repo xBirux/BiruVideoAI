@@ -77,16 +77,16 @@ En **Avanzado** eliges el códec (HEVC o H.264), la calidad (Media, Alta o Máxi
 
 ## Rendimiento
 
-Medido en un Mac mini con M4. El tiempo depende sobre todo del tamaño del vídeo:
+En un Mac mini con M4. El tiempo depende sobre todo del tamaño del vídeo:
 
 | Vídeo de origen | Ajustes | Un episodio de 24 min |
 |---|---|---|
-| DVD (624×480) | *Anime* ×2 | ≈ 27 min (22,5 fps, medido) |
+| DVD de anime (624×480) | *Anime* ×2, con detección de repetidos | ≈ 27 min (22,5 fps, medido) |
 | 720p | *Anime* ×2 | ≈ 2 h 30 min – 2 h 40 min (estimado) |
 | 720p | *Anime* ×4 | ≈ 3 h 30 min (estimado) |
 | 720p | *Vídeo real* ×2 | ≈ 4 h 55 min (medido) |
 
-Con anime «a doses», la detección de fotogramas repetidos reduce bastante estos tiempos. Todas las mediciones están en [`docs/benchmarks.md`](docs/benchmarks.md).
+La fila del DVD es una exportación real de anime, que ya cuenta con la detección de fotogramas repetidos. Las de 720p salen de un clip de prueba sin fotogramas repetidos; con anime «a doses» tardan bastante menos. Todas las mediciones están en [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Privacidad
 

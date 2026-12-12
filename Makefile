@@ -1,4 +1,4 @@
-.PHONY: build test models app dmg dmg-test readme-images
+.PHONY: build test models app dmg dmg-test readme-images readme-images-test
 
 build:
 	swift build
@@ -24,3 +24,7 @@ dmg-test: app
 # README pictures in docs/images/ from a video: make readme-images VIDEO=<vídeo>
 readme-images: app
 	scripts/readme_images.sh "$(VIDEO)"
+
+# Capture loop of readme_images.sh (retries, cleanup, failures) with open/screencapture shimmed.
+readme-images-test:
+	scripts/tests/test_readme_images.sh
