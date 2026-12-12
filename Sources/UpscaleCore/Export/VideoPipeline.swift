@@ -518,11 +518,13 @@ public actor VideoPipeline {
 /// Runs blocking work (AVFoundation reads, Core ML) on its own serial queue so
 /// it never ties up the cooperative thread pool: a decoder blocked waiting for
 /// its buffers to be released must not starve the stages that release them.
+/// Each work item (one frame) drains its own autorelease pool, so objects the
+/// frameworks autorelease never pile up over an hours-long export.
 struct BlockingQueue: Sendable {
     private let queue: DispatchQueue
 
     init(label: String) {
-        queue = DispatchQueue(label: label, qos: .userInitiated)
+        queue = DispatchQueue(label: label, qos: .userInitiated, autoreleaseFrequency: .workItem)
     }
 
     func run<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
