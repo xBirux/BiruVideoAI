@@ -2,13 +2,14 @@ import Accelerate
 import CoreVideo
 import Foundation
 
-/// How a decoded source frame relates to the previous one.
+/// How a decoded source frame relates to the ones before it.
 public enum FrameKind: Equatable, Sendable {
     /// A new drawing/picture.
     case unique
-    /// Visually the same as the previous frame (no need to upscale again).
+    /// Visually the same as the last non-duplicate frame (no need to upscale again).
     case duplicate
-    /// Unique, and starts a new shot (never interpolate across it).
+    /// Unique, and starts a new shot (differs strongly from the immediately
+    /// previous frame; never interpolate across it).
     case cut
 }
 
