@@ -66,6 +66,9 @@ final class AppModel {
     /// The original frame at `previewStart` (debounced while the window moves),
     /// shown on the stage before a preview exists.
     private(set) var stageFrame: CGImage?
+    /// The position `stageFrame` was read at (it lags `previewStart` while
+    /// the window moves).
+    private(set) var stageFrameSeconds: Double?
     /// Why the stage frame could not be read.
     private(set) var stageError: String?
 
@@ -84,6 +87,27 @@ final class AppModel {
         guard input != nil, !isExporting, case .success = plan else { return false }
         return true
     }
+
+    /// "Vista previa (20 s)": the button and the menu item.
+    var previewTitle: String { "Vista previa (\(AppFormat.seconds(previewDuration)))" }
+
+    /// The "Vista previa" action is offered (button, ⌘R, the stage's hint and
+    /// "Reintentar"): a preview can be rendered and none is rendering or open.
+    /// A ready comparison is closed with "Cerrar comparación" first, so
+    /// nothing discards it silently.
+    var canStartPreview: Bool {
+        canRenderPreview && previewState.allowsNewPreview
+    }
+
+    /// The timeline window can be moved: same rule as `canStartPreview` (no
+    /// render running, no comparison open, not exporting), and the video is
+    /// longer than the window.
+    var canMovePreviewWindow: Bool {
+        input != nil && !isExporting && previewState.allowsNewPreview && previewDuration < inputSeconds
+    }
+
+    /// Preview renders holding a `ProcessInfo` activity right now (tests).
+    @ObservationIgnored private(set) var previewActivityCount = 0
 
     /// Window length (20 s; `--selftest-preview --seconds` changes it).
     @ObservationIgnored var previewLength = PreviewWindow.defaultLength
@@ -174,6 +198,7 @@ final class AppModel {
         stageTask?.cancel()
         stageTask = nil
         stageFrame = nil
+        stageFrameSeconds = nil
         stageError = nil
         storedPreviewStart = 0
         progress = nil
@@ -210,7 +235,17 @@ final class AppModel {
         previewClipURL = clipURL
         previewState = .rendering(fraction: 0)
 
+        // Like the export: no App Nap or timer throttling while it renders,
+        // which would slow it and inflate the estimate. Ended by the task
+        // itself on every exit (success, failure, cancel, replace, quit).
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated],
+                                                             reason: "Generando la vista previa")
+        previewActivityCount += 1
         let task = Task {
+            defer {
+                ProcessInfo.processInfo.endActivity(activity)
+                previewActivityCount -= 1
+            }
             let clock = ContinuousClock()
             let started = clock.now
             let samples = RenderSampleLog()
@@ -291,9 +326,13 @@ final class AppModel {
                 let frame = try await StageImage.frame(of: input, at: seconds)
                 guard !Task.isCancelled, self.input == input, previewStart == seconds else { return }
                 stageFrame = frame.image
+                stageFrameSeconds = seconds
                 stageError = nil
             } catch {
                 guard !Task.isCancelled, self.input == input, previewStart == seconds else { return }
+                // Never leave an older frame under the new position.
+                stageFrame = nil
+                stageFrameSeconds = nil
                 stageError = "No se pudo leer el fotograma: \(Self.describe(error))"
             }
         }

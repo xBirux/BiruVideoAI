@@ -21,9 +21,11 @@ import UpscaleCore
         #expect(PreviewWindow.clampStart(4, total: 12) == 0)
     }
 
-    @Test func defaultStartIsTenPercentAtMostTenSeconds() {
+    @Test func defaultStartIsTenPercentClampedToTheEnd() {
         #expect(PreviewWindow.defaultStart(total: 60) == 6)
-        #expect(PreviewWindow.defaultStart(total: 3600) == 10)
+        // Long videos too: past the intro and logos, no 10 s cap.
+        #expect(PreviewWindow.defaultStart(total: 200) == 20)
+        #expect(PreviewWindow.defaultStart(total: 3600) == 360)
         // 10 % of 25 s is 2.5 s, which still leaves 20 s.
         #expect(PreviewWindow.defaultStart(total: 25) == 2.5)
         // 10 % of 21 s is 2.1 s, past the latest start (1 s).

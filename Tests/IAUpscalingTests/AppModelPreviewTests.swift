@@ -38,6 +38,84 @@ import UpscaleCore
         #expect(model.estimatedExportDuration == nil)
         model.previewStart = 25
         #expect(model.previewStart == 10)  // clamped: the window ends at 30 s
+        // A longer video starts at 10 % too (the old 10 s cap would give 10).
+        await model.open(try await TestClip.make(fps: 4, seconds: 150))
+        #expect(model.previewStart == 15)
+        #expect(model.stageFrameSeconds == 15)
+    }
+
+    @Test func aFrameThatCannotBeReadClearsTheStage() async throws {
+        let model = model()
+        let url = try await TestClip.make(seconds: 30)
+        await model.open(url)
+        #expect(model.stageFrame != nil)
+        try FileManager.default.removeItem(at: url)
+        model.previewStart = 8
+        try await waitUntil { model.stageError != nil }
+        // No older frame left under the new position.
+        #expect(model.stageFrame == nil)
+        #expect(model.stageFrameSeconds == nil)
+    }
+
+    /// Every render holds a `ProcessInfo` activity until it ends, whatever
+    /// the ending: success, cancel, replace, failure, quit.
+    @Test func aRenderHoldsAnActivityUntilItEnds() async throws {
+        let model = model(upscaler: SlowX2Upscaler(delay: .milliseconds(5)))
+        model.settings.scale = .x2
+        await model.open(try await TestClip.make(seconds: 4))
+        #expect(model.previewActivityCount == 0)
+        model.renderPreview()
+        #expect(model.previewActivityCount == 1)
+        try await waitForEnd(of: model)  // success
+        #expect(model.previewState.isReady)
+        #expect(model.previewActivityCount == 0)
+
+        model.cancelPreview()
+        model.renderPreview()
+        model.renderPreview()  // replace
+        model.cancelPreview()  // cancel
+        await model.waitForPreviews()
+        #expect(model.previewActivityCount == 0)
+
+        model.renderPreview()
+        await model.discardPreviews()  // quit
+        #expect(model.previewActivityCount == 0)
+
+        let failing = self.model(upscaler: FailingX2Upscaler())
+        failing.settings.scale = .x2
+        await failing.open(try await TestClip.make(seconds: 2))
+        failing.renderPreview()
+        #expect(failing.previewActivityCount == 1)
+        try await waitForEnd(of: failing)
+        #expect(failing.previewState.failure != nil)
+        #expect(failing.previewActivityCount == 0)
+    }
+
+    /// Starting an export keeps a ready comparison (the view pauses it while
+    /// `isExporting`), so it can be played again afterwards.
+    @Test func anExportKeepsTheReadyComparison() async throws {
+        let model = model()
+        let url = try await TestClip.make(seconds: 4)
+        await model.open(url)
+        model.renderPreview()
+        try await waitForEnd(of: model)
+        guard case let .ready(clipURL, _) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        model.export(to: url.deletingLastPathComponent().appendingPathComponent("out.mp4"))
+        #expect(model.isExporting)
+        #expect(model.previewState.isReady)
+        #expect(!model.canStartPreview)
+        await model.waitForExport()
+        #expect(model.exportedURL != nil)
+        guard case let .ready(after, _) = model.previewState else {
+            Issue.record("state \(model.previewState)")
+            return
+        }
+        #expect(after == clipURL)
+        #expect(FileManager.default.fileExists(atPath: clipURL.path(percentEncoded: false)))
+        #expect(model.canStartPreview == false)  // still open: closed explicitly
     }
 
     @Test func renderGivesAReadyClipTheExportedWindowAndAnEstimate() async throws {
@@ -223,8 +301,10 @@ import UpscaleCore
     @Test func startingAPreviewIsOfferedOnlyWhenNoneIsOpen() async throws {
         let model = model()
         #expect(!model.canStartPreview)  // no input
+        #expect(!model.canMovePreviewWindow)
         await model.open(try await TestClip.make(seconds: 4))
         #expect(model.canStartPreview)
+        #expect(!model.canMovePreviewWindow)  // the window is the whole video
         #expect(model.previewTitle == "Vista previa (4 s)")
         model.renderPreview()
         #expect(!model.canStartPreview)  // rendering
@@ -233,6 +313,15 @@ import UpscaleCore
         #expect(!model.canStartPreview)  // ready
         model.cancelPreview()
         #expect(model.canStartPreview)
+
+        await model.open(try await TestClip.make(seconds: 30))
+        #expect(model.canMovePreviewWindow)
+        model.renderPreview()
+        #expect(!model.canMovePreviewWindow)  // rendering
+        try await waitForEnd(of: model)
+        #expect(!model.canMovePreviewWindow)  // a comparison is open
+        model.cancelPreview()
+        #expect(model.canMovePreviewWindow)
     }
 
     @Test func aPlanErrorBlocksThePreview() async throws {

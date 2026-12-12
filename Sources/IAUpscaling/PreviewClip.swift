@@ -18,6 +18,15 @@ enum PreviewState: Equatable {
     var isRendering: Bool {
         if case .rendering = self { true } else { false }
     }
+
+    /// No render running and no comparison open: a new preview may start and
+    /// the window may move.
+    var allowsNewPreview: Bool {
+        switch self {
+        case .idle, .failed: true
+        case .rendering, .ready: false
+        }
+    }
 }
 
 /// The preview window on the timeline: pure maths, in seconds.
@@ -37,10 +46,10 @@ enum PreviewWindow {
         return min(max(start, 0), latest)
     }
 
-    /// The default start: 10 % into the video (the first frame is often
-    /// black), at most 10 s, then clamped.
+    /// The default start: 10 % into the video (past black frames, intros and
+    /// logos, even in long videos), clamped so the window ends in the video.
     static func defaultStart(total: Double, length: Double = defaultLength) -> Double {
-        clampStart(min(max(total, 0) * 0.1, 10), total: total, length: length)
+        clampStart(max(total, 0) * 0.1, total: total, length: length)
     }
 
     /// The source range to render. The pipeline clamps and snaps it again;

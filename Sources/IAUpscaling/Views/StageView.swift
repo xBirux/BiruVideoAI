@@ -10,7 +10,8 @@ struct StageView: View {
     var body: some View {
         ZStack {
             if let input = model.input, case let .ready(clipURL, range) = model.previewState {
-                ComparePlayerView(source: input.url, sourceRange: range, processed: clipURL)
+                ComparePlayerView(source: input.url, sourceRange: range, processed: clipURL,
+                                  isSuspended: model.isExporting)
                     .transition(.opacity)
             } else {
                 still
@@ -40,7 +41,9 @@ struct StageView: View {
                         hint
                             .position(x: rect.midX, y: rect.maxY - 34)
                     }
-                    Label("Original · \(DisplayFormat.timecode(model.previewStart))", systemImage: "film")
+                    // The frame's own position (it lags the window while it moves).
+                    Label("Original · \(DisplayFormat.timecode(model.stageFrameSeconds ?? model.previewStart))",
+                          systemImage: "film")
                         .font(.callout.weight(.semibold))
                         .monospacedDigit()
                         .padding(.horizontal, 12)

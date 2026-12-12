@@ -30,7 +30,9 @@ struct TimelineBar: View {
                 }
                 WindowScrubber(model: model)
                     .frame(height: 30)
-                    .disabled(model.isExporting || model.previewDuration >= (model.input?.duration.seconds ?? 0))
+                    // While a preview renders or a comparison is open, the
+                    // window stays put; "Cancelar" / "Cerrar comparación" first.
+                    .disabled(!model.canMovePreviewWindow)
             }
             previewButton
         }
@@ -81,27 +83,11 @@ struct TimelineBar: View {
                 }
                 .disabled(!model.canStartPreview)
                 .help("Procesa este tramo con los ajustes elegidos para compararlo con el original (⌘R)")
-                .accessibilityLabel("Generar \(model.previewTitle.lowercased())")
+                .accessibilityLabel("Generar vista previa de \(AppFormat.spokenSeconds(model.previewDuration))")
             }
         }
         .buttonStyle(.glass)
         .controlSize(.extraLarge)
-    }
-}
-
-extension AppModel {
-    /// "Vista previa (20 s)": the button and the menu item.
-    var previewTitle: String { "Vista previa (\(AppFormat.seconds(previewDuration)))" }
-
-    /// The "Vista previa" action is offered (button and ⌘R): a preview can be
-    /// rendered and none is rendering or open. A ready comparison is closed
-    /// with "Cerrar comparación" first, so ⌘R never discards it silently.
-    var canStartPreview: Bool {
-        guard canRenderPreview else { return false }
-        switch previewState {
-        case .idle, .failed: return true
-        case .rendering, .ready: return false
-        }
     }
 }
 

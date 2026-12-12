@@ -5,11 +5,13 @@ import SwiftUI
 /// The original (left) and the processed clip (right) playing in sync and in a
 /// loop, aspect-fit into the same rect and split by a draggable curtain. The
 /// original plays `sourceRange` of `source`, muted; the processed clip plays
-/// from 0 with its own audio.
+/// from 0 with its own audio. While `isSuspended` (an export runs) it stays
+/// paused and does not loop; the user resumes it afterwards.
 struct ComparePlayerView: View {
     let source: URL
     let sourceRange: CMTimeRange
     let processed: URL
+    var isSuspended = false
 
     @State private var playback: ComparePlayback?
     /// Curtain position across the picture, 0…1.
@@ -73,8 +75,12 @@ struct ComparePlayerView: View {
             guard !Task.isCancelled else { return }
             playback?.stop()
             let playback = ComparePlayback(source: source, sourceRange: sourceRange, processed: processed)
+            playback.isSuspended = isSuspended
             self.playback = playback
             await playback.start()
+        }
+        .onChange(of: isSuspended) { _, suspended in
+            playback?.isSuspended = suspended
         }
         .onDisappear {
             playback?.stop()
@@ -113,6 +119,12 @@ struct ComparePlayerView: View {
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { move(by: -0.02) }
         .onKeyPress(.rightArrow) { move(by: 0.02) }
+        // Space plays/pauses only while the comparison has focus (a click on
+        // it gives it focus), never stealing space from other controls.
+        .onKeyPress(.space) {
+            playback?.togglePlayback()
+            return .handled
+        }
         .accessibilityElement()
         .accessibilityLabel("Cortina de comparación")
         .accessibilityValue("\(Int((split * 100).rounded())) % original")
@@ -142,9 +154,9 @@ struct ComparePlayerView: View {
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 20, height: 20)
                 }
-                .keyboardShortcut(.space, modifiers: [])
-                .disabled(playback == nil)
-                .help(isPlaying ? "Pausar (espacio)" : "Reproducir (espacio)")
+                .disabled(playback == nil || isSuspended)
+                .help(isSuspended ? "En pausa mientras se exporta"
+                      : isPlaying ? "Pausar (espacio)" : "Reproducir (espacio)")
                 .accessibilityLabel(isPlaying ? "Pausar" : "Reproducir")
 
                 Button {
@@ -233,6 +245,11 @@ final class ComparePlayback {
     let sourceRange: CMTimeRange
 
     private(set) var isPlaying = false
+    /// While true (an export runs) both players stay paused: no play, no
+    /// loop restart. Clearing it does not resume; the user does.
+    var isSuspended = false {
+        didSet { if isSuspended, !oldValue { pause() } }
+    }
     /// The original's presented size (orientation and pixel aspect applied):
     /// both pictures are fit into its aspect.
     private(set) var videoSize: CGSize?
@@ -302,7 +319,7 @@ final class ComparePlayback {
     }
 
     func togglePlayback() {
-        if isPlaying { pause() } else { Task { await play(from: processed.currentTime()) } }
+        if isPlaying { pause() } else if !isSuspended { Task { await play(from: processed.currentTime()) } }
     }
 
     func pause() {
@@ -330,6 +347,7 @@ final class ComparePlayback {
     func play(from offset: CMTime) async {
         generation += 1
         let generation = generation
+        guard !isSuspended else { return notStarted() }
         original.pause()
         processed.pause()
         var offset = offset.isNumeric ? max(offset, .zero) : .zero
@@ -342,7 +360,7 @@ final class ComparePlayback {
         _ = await original.preroll(atRate: 1)
         _ = await processed.preroll(atRate: 1)
         guard generation == self.generation else { return }
-        guard ready else { return notStarted() }
+        guard ready, !isSuspended else { return notStarted() }
         let hostTime = CMClockGetTime(CMClockGetHostTimeClock()) + Self.startLead
         original.setRate(1, time: .invalid, atHostTime: hostTime)
         processed.setRate(1, time: .invalid, atHostTime: hostTime)
@@ -361,7 +379,7 @@ final class ComparePlayback {
     }
 
     private func loopAround() {
-        guard isPlaying else { return }
+        guard isPlaying, !isSuspended else { return }
         loops += 1
         Task { await play(from: .zero) }
     }

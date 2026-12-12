@@ -11,7 +11,8 @@ import UpscaleCore
 /// `UIDEMO window=<windowNumber> state=<state>` and keeps running until killed.
 ///
 /// States: `empty`, `loaded` (default), `rendering`, `ready` (curtain at 50 %),
-/// `exporting`, `done`. `rendering` and `exporting` use the real model but stall
+/// `exporting`, `exporting-ready` (an export over a ready comparison, which
+/// pauses), `done`. `rendering` and the exports use the real model but stall
 /// after part of the frames, so the state holds still; `ready` and `done` run
 /// the real engines to the end.
 ///
@@ -24,6 +25,7 @@ import UpscaleCore
 struct UIDemo {
     enum State: String, CaseIterable {
         case empty, loaded, rendering, ready, exporting, done
+        case exportingReady = "exporting-ready"
     }
 
     let video: URL
@@ -79,7 +81,7 @@ struct UIDemo {
             previewFiles: files,
             previewUpscaler: state == .rendering
                 ? StallingUpscaler(model: defaults.model, scale: defaults.scale.rawValue) : nil,
-            exportUpscaler: state == .exporting
+            exportUpscaler: state == .exporting || state == .exportingReady
                 ? StallingUpscaler(model: defaults.model, scale: defaults.scale.rawValue) : nil)
         model.postsNotifications = false
         return model
@@ -115,10 +117,16 @@ struct UIDemo {
             await wait { !model.previewState.isRendering }
             if case let .failed(message) = model.previewState { return fail(message) }
             try? await Task.sleep(for: .seconds(2))  // the players start
-        case .exporting, .done:
+        case .exporting, .exportingReady, .done:
+            if state == .exportingReady {
+                model.renderPreview()
+                await wait { !model.previewState.isRendering }
+                if case let .failed(message) = model.previewState { return fail(message) }
+                try? await Task.sleep(for: .seconds(1.5))  // the players start
+            }
             let name = video.deletingPathExtension().lastPathComponent + "_IA.mp4"
             model.export(to: Self.directory.appendingPathComponent(name))
-            if state == .exporting {
+            if state != .done {
                 await wait { (model.progress?.fraction ?? 0) >= Self.stallFraction || !model.isExporting }
                 StallingUpscaler.stalled.store(true, ordering: .relaxed)
                 try? await Task.sleep(for: .seconds(1))  // frames in flight land

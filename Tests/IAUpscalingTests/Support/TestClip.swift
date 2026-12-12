@@ -88,6 +88,16 @@ enum TestClip {
     }
 }
 
+/// Always fails, so a render ends in `.failed`.
+struct FailingX2Upscaler: FrameUpscaler {
+    struct Failure: Error {}
+    let factor = 2
+
+    func upscale(_ src: CVPixelBuffer) throws -> CVPixelBuffer {
+        throw Failure()
+    }
+}
+
 /// `SlowX2Upscaler` whose first frame takes `first` (a model load), the
 /// others `rest`.
 final class SlowStartX2Upscaler: FrameUpscaler, @unchecked Sendable {

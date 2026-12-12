@@ -83,6 +83,46 @@ import Testing
         #expect(playback.original.rate == 1 && playback.processed.rate == 1)
     }
 
+    /// During an export: paused, no loop restart, no play; clearing the flag
+    /// leaves it paused until the user plays.
+    @Test func suspendingPausesAndBlocksLoopsUntilPlayedAgain() async throws {
+        let source = try await TestClip.make(fps: 24, seconds: 3)
+        let processed = try await TestClip.make(fps: 24, seconds: 1)
+        let range = CMTimeRange(start: CMTime(value: 24, timescale: 24), duration: CMTime(value: 24, timescale: 24))
+        let playback = ComparePlayback(source: source, sourceRange: range, processed: processed)
+        defer { playback.stop() }
+        await playback.start()
+        #expect(playback.isPlaying)
+
+        playback.isSuspended = true
+        #expect(!playback.isPlaying)
+        #expect(clocksStopped(playback))
+        playback.togglePlayback()
+        await playback.play(from: .zero)
+        let loops = playback.loops
+        let time = playback.processed.currentTime()
+        try await Task.sleep(for: .milliseconds(1500))  // longer than the 1 s clip
+        #expect(!playback.isPlaying)
+        #expect(playback.loops == loops)
+        #expect(clocksStopped(playback))
+        #expect(playback.processed.currentTime() == time)
+
+        playback.isSuspended = false
+        #expect(!playback.isPlaying)  // not auto-resumed
+        await playback.play(from: .zero)
+        #expect(playback.isPlaying)
+    }
+
+    /// Both items' timebases stand still. (`AVPlayer.rate` can read 1 after a
+    /// pause that lands before a scheduled host-time start; the timebase is
+    /// what drives the picture.)
+    private func clocksStopped(_ playback: ComparePlayback) -> Bool {
+        [playback.original, playback.processed].allSatisfy { player in
+            player.timeControlStatus == .paused
+                && (player.currentItem?.timebase.map { CMTimebaseGetRate($0) } ?? 0) == 0
+        }
+    }
+
     @Test func pauseAndResumeRealign() async throws {
         let source = try await TestClip.make(fps: 24, seconds: 4)
         let processed = try await TestClip.make(fps: 24, seconds: 2)
