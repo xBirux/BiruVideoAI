@@ -1,0 +1,93 @@
+import CoreGraphics
+import CoreMedia
+import Foundation
+
+public enum Codec: Equatable, Sendable { case hevc, h264 }
+public enum Quality: Equatable, Sendable { case medium, high, max }
+
+public enum ScaleOption: Int, Equatable, Sendable {
+    case off = 1, x2 = 2, x4 = 4
+}
+
+public enum PlanError: Error, Equatable, Sendable, LocalizedError {
+    case tooLarge, h264TooLarge, frameRateNotHigher
+
+    public var errorDescription: String? {
+        switch self {
+        case .tooLarge: "La salida superaría 8K (7680×4320). Elige una escala menor."
+        case .h264TooLarge: "H.264 solo admite hasta 4096×2304. Usa HEVC o una escala menor."
+        case .frameRateNotHigher: "El vídeo ya tiene esa tasa de fotogramas o más."
+        }
+    }
+}
+
+/// What the user chose in the UI.
+public struct ExportSettings: Equatable, Sendable {
+    public var model: UpscaleModel
+    public var scale: ScaleOption
+    public var frameRate: FrameRateTarget
+    public var dedupe: Bool
+    public var codec: Codec
+    public var quality: Quality
+
+    public init(model: UpscaleModel, scale: ScaleOption, frameRate: FrameRateTarget,
+                dedupe: Bool, codec: Codec, quality: Quality) {
+        self.model = model
+        self.scale = scale
+        self.frameRate = frameRate
+        self.dedupe = dedupe
+        self.codec = codec
+        self.quality = quality
+    }
+}
+
+/// Resolved output parameters, shown live in the UI and used by the pipeline.
+public struct OutputPlan: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+    /// Duration of one output frame.
+    public let frameDuration: CMTime
+    /// Video bitrate in bits per second.
+    public let bitrate: Int
+    public let estimatedBytes: Int64
+}
+
+extension ExportSettings {
+    static let audioBitrate = 256_000
+
+    /// Bits per pixel per frame for HEVC; H.264 uses 1.5×.
+    var bitsPerPixel: Double {
+        let hevc: Double = switch quality {
+        case .medium: 0.05
+        case .high: 0.08
+        case .max: 0.12
+        }
+        return codec == .h264 ? hevc * 1.5 : hevc
+    }
+
+    public func plan(for input: InputInfo) throws(PlanError) -> OutputPlan {
+        let s = scale.rawValue
+        let width = (input.width * s) & ~1
+        let height = (input.height * s) & ~1
+        let big = max(width, height), small = min(width, height)
+        if big > 7680 || small > 4320 { throw .tooLarge }
+        if codec == .h264, big > 4096 || small > 2304 { throw .h264TooLarge }
+
+        let frameDuration: CMTime
+        if frameRate == .original {
+            frameDuration = input.frameDuration
+        } else if let d = frameRate.outputRate(source: input.fps) {
+            frameDuration = d
+        } else {
+            throw .frameRateNotHigher
+        }
+
+        let fpsOut = frameDuration.seconds > 0 ? 1 / frameDuration.seconds : input.fps
+        let bitrate = Int(Double(width) * Double(height) * fpsOut * bitsPerPixel)
+        let seconds = max(input.duration.seconds, 0)
+        let audio = Double(Self.audioBitrate * input.audioTrackCount)
+        let bytes = (Double(bitrate) + audio) * seconds / 8
+        return OutputPlan(width: width, height: height, frameDuration: frameDuration,
+                          bitrate: bitrate, estimatedBytes: Int64(bytes))
+    }
+}
