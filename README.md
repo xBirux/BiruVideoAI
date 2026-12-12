@@ -1,156 +1,117 @@
+<div align="center">
+
+<img src="docs/images/icono.png" width="128" height="128" alt="Icono de BiruVideoAI">
+
 # BiruVideoAI
 
-App nativa de macOS que mejora vídeos **en local, sin nube**:
+**Reescala anime y vídeo con IA, en tu Mac y sin internet.**
 
-- **Reescala** con IA (2× o 4×) usando modelos convertidos a Core ML: Real-CUGAN
-  para anime (2× y 4× nativos), Real-ESRGAN AnimeVideo v3 como anime "suave" y
-  Real-ESRGAN general para imagen real (tres niveles de reducción de ruido).
-- **Genera fotogramas intermedios** con la interpolación por IA de macOS para subir
-  los FPS (×2, 60 fps o 120 fps), sin interpolar a través de los cambios de plano.
-- Detecta los fotogramas repetidos del anime ("a doses") para no reescalarlos dos
-  veces y para interpolar entre dibujos distintos.
+[![Última versión](https://img.shields.io/github/v/release/xBirux/BiruVideoAI?label=versi%C3%B3n&color=6c4ee6)](https://github.com/xBirux/BiruVideoAI/releases/latest)
+![macOS 26 o posterior](https://img.shields.io/badge/macOS-26%2B-black?logo=apple)
+![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-M1%20o%20posterior-555)
+![Notarizada por Apple](https://img.shields.io/badge/notarizada-por%20Apple-2ea44f)
 
-Todo se procesa en streaming (sin fotogramas temporales en disco) y el audio se copia
-tal cual (o se convierte a AAC si el contenedor no lo admite).
+[**⬇︎ Descargar BiruVideoAI**](https://github.com/xBirux/BiruVideoAI/releases/latest)
 
-## Requisitos
+<br>
 
-- Mac con Apple Silicon (desarrollado en un M4).
-- macOS 26 o posterior.
-- Xcode 27 (Swift 6.2 o posterior) para compilar.
+<img src="docs/images/app.png" width="880" alt="Ventana de BiruVideoAI comparando el original y el resultado con IA">
 
-## Compilar y abrir
+</div>
+
+## Antes y después
+
+El mismo fotograma, ampliado al doble de la forma habitual y con BiruVideoAI:
+
+![Comparación del mismo fotograma: a la izquierda ampliado normal, a la derecha reescalado ×2 con el estilo Anime](docs/images/antes-despues.png)
+
+<sub>Fotograma de [*Sintel*](https://durian.blender.org) © copyright Blender Foundation | durian.blender.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Tráiler original de 854×480, reescalado ×2 con el estilo *Anime*.</sub>
+
+## Qué hace
+
+- **Más resolución con IA.** Amplía el vídeo ×2 o ×4 con modelos entrenados para anime y para imagen real, que reconstruyen líneas y detalles en lugar de solo estirar los píxeles.
+- **Movimiento más fluido.** Genera fotogramas intermedios con la IA de macOS para pasar a ×2, 60 o 120 fps, sin mezclar imágenes en los cambios de plano.
+- **Prueba antes de exportar.** Genera 20 segundos con IA y compáralos con el original con una cortina que puedes arrastrar.
+- **Pensada para anime.** Detecta los fotogramas repetidos (la animación «a doses») para no procesarlos dos veces y para interpolar solo entre dibujos distintos.
+- **Todo en tu Mac.** Nada se sube a internet: el vídeo se procesa en el Neural Engine y el audio se conserva.
+- **Sin complicaciones.** Tres decisiones (estilo, tamaño y fluidez) y un botón de exportar. Lo demás, en *Avanzado*.
+
+## Instalación
+
+**Requisitos:** un Mac con chip Apple (M1 o posterior) y macOS 26 o posterior.
+
+1. Descarga `BiruVideoAI-1.0.dmg` de la [última versión](https://github.com/xBirux/BiruVideoAI/releases/latest).
+2. Ábrelo y arrastra **BiruVideoAI** a **Aplicaciones**.
+
+La app está firmada y notarizada por Apple, así que se abre sin avisos de seguridad.
+
+## Cómo se usa
+
+### 1. Abre un vídeo
+
+Arrástralo a la ventana o pulsa **Elegir vídeo…** (⌘O). Arriba verás su resolución, fotogramas por segundo, duración y si tiene audio. A la derecha eliges el **Estilo**, el **Tamaño** y la **Fluidez**; junto a cada uno aparece el resultado (por ejemplo, 1708×960 o 24 fps).
+
+<img src="docs/images/paso-1-abrir.png" width="880" alt="Vídeo abierto, con los ajustes de estilo, tamaño y fluidez">
+
+### 2. Pruébalo con la vista previa
+
+Mueve el **Tramo de la vista previa** a la parte que quieras comprobar y pulsa **Vista previa (20 s)** (⌘R). Al terminar se reproducen a la vez el original y el resultado con IA: arrastra la cortina para compararlos. Si no te convence, cambia el estilo y vuelve a probar.
+
+<img src="docs/images/paso-2-vista-previa.png" width="880" alt="Vista previa comparando el original y el resultado con IA con una cortina">
+
+### 3. Exporta
+
+Pulsa **Exportar** (⌘E) y elige dónde guardarlo (`.mp4` o `.mov`). Verás el progreso, la velocidad y el tiempo que queda; **Cancelar** descarta el archivo a medias. Mientras exporta, el Mac no entra en reposo, y al terminar recibes una notificación.
+
+<img src="docs/images/paso-3-exportar.png" width="880" alt="Exportación en curso al 42 %, con el tiempo restante">
+
+## Estilos
+
+| Estilo | Modelo | Para qué |
+|---|---|---|
+| **Anime** | [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) *conservative*, ×2 y ×4 nativos | Líneas limpias y máxima nitidez. Es el estilo por defecto. |
+| **Anime suave** | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) AnimeVideo v3 | Anime con grano o ruido; acabado más natural. |
+| **Vídeo real** | Real-ESRGAN general, con reducción de ruido baja, media o alta | Películas, series y vídeos de cámara. |
+
+En **Avanzado** eliges el códec (HEVC o H.264), la calidad (Media, Alta o Máxima) y si se detectan los fotogramas repetidos (activado por defecto en los estilos de anime).
+
+## Rendimiento
+
+Medido en un Mac mini con M4. El tiempo depende sobre todo del tamaño del vídeo:
+
+| Vídeo de origen | Ajustes | Un episodio de 24 min |
+|---|---|---|
+| DVD (624×480) | *Anime* ×2 | ≈ 27 min (22,5 fps, medido) |
+| 720p | *Anime* ×2 | ≈ 2 h 30 min – 2 h 40 min (estimado) |
+| 720p | *Anime* ×4 | ≈ 3 h 30 min (estimado) |
+| 720p | *Vídeo real* ×2 | ≈ 4 h 55 min (medido) |
+
+Con anime «a doses», la detección de fotogramas repetidos reduce bastante estos tiempos. Todas las mediciones están en [`docs/benchmarks.md`](docs/benchmarks.md).
+
+## Privacidad
+
+BiruVideoAI funciona sin conexión. No sube vídeos, no recoge datos de uso y no necesita cuenta: los modelos de IA van dentro de la app.
+
+## Limitaciones
+
+- **Formatos:** abre lo que admite macOS (MP4, MOV, M4V…). MKV y AVI no se abren: conviértelos antes a MP4 sin recodificar, por ejemplo con `ffmpeg -i entrada.mkv -c copy salida.mp4`.
+- **HDR:** se procesa y se guarda como SDR (Rec.709); la app avisa al abrirlo.
+- **Entrelazado:** no se desentrelaza (puede verse efecto «peine»); la app avisa.
+- **Salida máxima:** 8K (7680×4320). H.264 llega hasta 4096×2304.
+- **Mac con Intel:** no son compatibles.
+
+## Compilar desde el código
 
 ```sh
 make app && open build/BiruVideoAI.app
 ```
 
-`make app` compila en modo release, compila los modelos Core ML de `Models/` dentro
-de la app y la firma ad hoc. La app no necesita conexión ni dependencias externas.
+Necesitas Xcode 27. La [guía de desarrollo](docs/desarrollo.md) explica cómo generar el instalador firmado y notarizado, las pruebas, las herramientas de medición y cómo regenerar las imágenes de este README.
 
-## Instalador (DMG)
+## Créditos y licencias
 
-```sh
-make dmg
-```
+- **Real-CUGAN** (estilo *Anime*): Copyright (c) 2022 bilibili, licencia MIT. [Texto completo](Models/LICENSE-Real-CUGAN.txt).
+- **Real-ESRGAN** (estilos *Anime suave* y *Vídeo real*): Copyright (c) 2021 Xintao Wang, licencia BSD-3-Clause. [Texto completo](Models/LICENSE-Real-ESRGAN.txt).
+- **Imágenes de este README:** fotogramas del tráiler de [*Sintel*](https://durian.blender.org), © copyright Blender Foundation | durian.blender.org, licencia [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Las capturas muestran el tráiler dentro de la app y reescalado con ella.
 
-Genera el instalador en `build/`: una ventana para arrastrar la app a Aplicaciones, con
-fondo e icono de volumen propios (`scripts/make_dmg.sh`, `tools/dmg_settings.py`; usa
-`dmgbuild`, que se instala solo en `tools/.venv`).
-
-- **Sin certificado Developer ID** firma en local: el DMG solo sirve en este Mac.
-- **Con «Developer ID Application»** en el llavero (Xcode → Ajustes → Cuentas → Gestionar
-  certificados) firma con runtime endurecido, para repartirlo.
-- **Notarización:** guarda una vez las credenciales y `make dmg` notarizará y grapará el
-  ticket él solo:
-
-  ```sh
-  xcrun notarytool store-credentials BiruVideoAI
-  ```
-
-El nombre del DMG dice qué es, para no repartir uno equivocado:
-
-| Archivo | Qué es |
-|---|---|
-| `BiruVideoAI-1.0.dmg` | Notarizado: listo para dárselo a cualquiera |
-| `BiruVideoAI-1.0-sin-notarizar.dmg` | Firmado con Developer ID, sin notarizar |
-| `BiruVideoAI-1.0-solo-este-Mac.dmg` | Firma local: solo para este Mac |
-
-Si Apple rechaza la notarización, `make dmg` muestra su registro y termina con error.
-Con varios certificados, `DEVELOPER_ID=<hash o nombre> make dmg` elige uno.
-`make dmg-test` prueba todos estos casos sin firmar nada de verdad.
-
-El icono es un paquete de Icon Composer (`Resources/AppIcon.icon`) que `actool` compila
-al construir la app.
-
-Otros objetivos:
-
-```sh
-make test     # pruebas (Swift Testing)
-make build    # compilación de depuración
-make models   # opcional: regenera Models/*.mlpackage desde los pesos originales
-```
-
-Los `.mlpackage` ya están en el repositorio; `make models` solo hace falta si cambia
-el script de conversión (necesita `uv`; ver `tools/README.md`).
-
-## Uso
-
-1. Arrastra un vídeo a la ventana (o **Archivo ▸ Abrir…**, ⌘O). Se muestra su
-   resolución, FPS, duración, audio y los avisos que haya (HDR, entrelazado).
-2. Elige un momento con el deslizador y pulsa **Generar vista** para comparar antes
-   y después con el modelo y la escala elegidos.
-3. Ajustes:
-   - **Reescalado**: modelo y escala (2×, 4× o No).
-     - *Anime* (por defecto): Real-CUGAN *conservative*, líneas más nítidas y limpias.
-       Usa un modelo 2× nativo para 2× y uno 4× nativo para 4×.
-     - *Anime (suave)*: Real-ESRGAN AnimeVideo v3, el modelo anime anterior. Útil
-       para fuentes con mucho ruido.
-     - *Vídeo real*: Real-ESRGAN general, con reducción de ruido Baja/Media/Alta.
-   - **Fotogramas**: Desactivado, ×2, 60 fps o 120 fps (las opciones que no suben
-     los FPS del vídeo aparecen desactivadas).
-   - **Detectar fotogramas repetidos**: activado por defecto con los dos modelos de
-     anime y desactivado con *Vídeo real* (se puede cambiar; pasar de *Anime* a
-     *Anime (suave)* o al revés conserva lo elegido).
-   - **Salida**: HEVC o H.264 (H.264 hasta 4096×2304), calidad Media, Alta o Máxima.
-   - La línea inferior muestra la resolución, los FPS y el tamaño estimado de la salida.
-4. **Exportar…** (⌘E) y elige el destino (`.mp4` o `.mov`). Se muestran el progreso,
-   la velocidad y el tiempo restante; **Cancelar** descarta el archivo a medias.
-   Mientras exporta, el Mac no entra en reposo. Al terminar llega una notificación.
-
-## Limitaciones
-
-- **Formatos**: solo lo que lee AVFoundation (MP4, MOV, M4V…). MKV y AVI no se
-  abren: conviértelos antes a MP4 sin recodificar (remux), p. ej. con
-  `ffmpeg -i entrada.mkv -c copy salida.mp4`.
-- **HDR**: la entrada HDR se procesa y se guarda como SDR (Rec.709); se avisa al abrirla.
-- **Entrelazado**: el vídeo entrelazado no se desentrelaza (puede verse "peine"); se avisa.
-- **Salida máxima**: 8K (7680×4320).
-- **Velocidad**: depende sobre todo del Neural Engine. En un M4, un episodio de anime
-  de 24 min a 720p reescalado ×2 con *Anime (suave)* tarda unas 2 h 45 min (medido;
-  menos con fotogramas repetidos). Con *Anime* (Real-CUGAN) se estiman unas
-  2 h 30–2 h 40 min a ×2 y unas 3 h 30 min a ×4, a partir del tiempo por tesela.
-  Las cifras completas están en [`docs/benchmarks.md`](docs/benchmarks.md).
-
-## Herramientas para desarrollo
-
-### Opciones ocultas de la app
-
-Se ejecutan sin abrir ventana y terminan con código 0 (bien) o 1 (error):
-
-```sh
-APP=build/BiruVideoAI.app/Contents/MacOS/BiruVideoAI
-$APP --check-models                       # dónde encuentra cada archivo de modelo
-$APP --selftest-export entrada.mp4 salida.mp4 [--frames off|x2|60|120] [--scale 2|4|off]
-$APP --selftest-preview entrada.mp4 despues.png [--seconds S] [--scale 2|4|off]
-```
-
-### `upscale-bench`
-
-Mide el rendimiento real de una exportación o genera un clip sintético:
-
-```sh
-swift run -c release upscale-bench --make-clip clip.mp4 --width 1280 --height 720 --seconds 30 [--on-twos]
-swift run -c release upscale-bench clip.mp4 --model anime --scale 2 --frames double --units ane [--max-seconds 60]
-```
-
-`--model`: `anime` (Real-CUGAN), `anime-soft` (AnimeVideo v3), `general-low`,
-`general-medium` o `general-high`.
-
-## Licencias
-
-Los modelos de `Models/` (y los compilados dentro de la app) se han convertido a
-partir de estos pesos:
-
-- `AnimeV3`, `GeneralV3Low`, `GeneralV3Medium`, `GeneralV3High`:
-  [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)
-  (`realesr-animevideov3`, `realesr-general-x4v3`, `realesr-general-wdn-x4v3`),
-  **Copyright (c) 2021, Xintao Wang**, licencia **BSD-3-Clause**. Texto completo en
-  [`Models/LICENSE-Real-ESRGAN.txt`](Models/LICENSE-Real-ESRGAN.txt).
-- `AnimeCUGAN2x`, `AnimeCUGAN4x`:
-  [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN)
-  (`up2x-latest-conservative`, `up4x-latest-conservative`), **Copyright (c) 2022
-  bilibili**, licencia **MIT**. Texto completo en
-  [`Models/LICENSE-Real-CUGAN.txt`](Models/LICENSE-Real-CUGAN.txt).
-
-Los dos textos de licencia se copian en `BiruVideoAI.app/Contents/Resources/`.
+Los modelos se convirtieron a Core ML a partir de los pesos originales (`tools/convert_models.py`); los dos textos de licencia se incluyen también dentro de la app.
