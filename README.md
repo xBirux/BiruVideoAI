@@ -34,7 +34,7 @@ de la app y la firma ad hoc. La app no necesita conexión ni dependencias extern
 make dmg
 ```
 
-Genera `build/BiruVideoAI-1.0.dmg`: una ventana para arrastrar la app a Aplicaciones, con
+Genera el instalador en `build/`: una ventana para arrastrar la app a Aplicaciones, con
 fondo e icono de volumen propios (`scripts/make_dmg.sh`, `tools/dmg_settings.py`; usa
 `dmgbuild`, que se instala solo en `tools/.venv`).
 
@@ -47,6 +47,18 @@ fondo e icono de volumen propios (`scripts/make_dmg.sh`, `tools/dmg_settings.py`
   ```sh
   xcrun notarytool store-credentials BiruVideoAI
   ```
+
+El nombre del DMG dice qué es, para no repartir uno equivocado:
+
+| Archivo | Qué es |
+|---|---|
+| `BiruVideoAI-1.0.dmg` | Notarizado: listo para dárselo a cualquiera |
+| `BiruVideoAI-1.0-sin-notarizar.dmg` | Firmado con Developer ID, sin notarizar |
+| `BiruVideoAI-1.0-solo-este-Mac.dmg` | Firma local: solo para este Mac |
+
+Si Apple rechaza la notarización, `make dmg` muestra su registro y termina con error.
+Con varios certificados, `DEVELOPER_ID=<hash o nombre> make dmg` elige uno.
+`make dmg-test` prueba todos estos casos sin firmar nada de verdad.
 
 El icono es un paquete de Icon Composer (`Resources/AppIcon.icon`) que `actool` compila
 al construir la app.

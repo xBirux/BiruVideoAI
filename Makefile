@@ -1,4 +1,4 @@
-.PHONY: build test models app dmg
+.PHONY: build test models app dmg dmg-test
 
 build:
 	swift build
@@ -16,3 +16,7 @@ app:
 
 dmg: app
 	scripts/make_dmg.sh
+
+# Signing/notarization branches of make_dmg.sh, with security/codesign/xcrun shimmed.
+dmg-test: app
+	scripts/tests/test_make_dmg.sh
