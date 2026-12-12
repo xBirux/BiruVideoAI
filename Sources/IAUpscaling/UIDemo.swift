@@ -5,7 +5,8 @@ import SwiftUI
 import Synchronization
 import UpscaleCore
 
-/// Hidden `--ui-demo <video> [state] [options]`: opens `video` and puts the
+/// Hidden `--ui-demo <video> [state] [options]` (`video` as a `file://` URL, see
+/// `parse`): opens `video` and puts the
 /// window into `state` by itself, so it can be captured with `screencapture -l`
 /// without driving the UI. When the state is reached it prints
 /// `UIDEMO window=<windowNumber> state=<state>` and keeps running until killed.
@@ -20,7 +21,8 @@ import UpscaleCore
 /// `--reduce-transparency`, `--increase-contrast` (SwiftUI environment
 /// overrides), `--size WxH` (window content size, default 1240×800);
 /// for `done`, `--warnings` (shows a sample export warning) and
-/// `--style real` (selects Vídeo real once the export has finished).
+/// `--style real` (selects Vídeo real once the export has finished);
+/// `--start S` (where the preview window starts, in seconds).
 // Ships in release builds on purpose (`make app` is what gets captured); inert without `--ui-demo`.
 struct UIDemo {
     enum State: String, CaseIterable {
@@ -36,6 +38,8 @@ struct UIDemo {
     var size = CGSize(width: 1240, height: 800)
     var showsWarnings = false
     var selectsRealVideo = false
+    /// Where the preview window starts (`--start S`); the app's default otherwise.
+    var previewStart: Double?
 
     /// Fraction of the frames processed before `rendering` / `exporting` stall.
     static let stallFraction = 0.42
@@ -46,7 +50,10 @@ struct UIDemo {
     static func parse(_ arguments: [String]) -> UIDemo? {
         guard let i = arguments.firstIndex(of: "--ui-demo"), i + 1 < arguments.count else { return nil }
         let rest = Array(arguments[(i + 1)...])
-        var demo = UIDemo(video: URL(filePath: rest[0]),
+        // A plain path in argv makes AppKit treat it as a document to open at
+        // launch, which keeps SwiftUI from opening the window: accept a file URL too.
+        let video = rest[0].hasPrefix("file://") ? URL(string: rest[0]) : nil
+        var demo = UIDemo(video: video ?? URL(filePath: rest[0]),
                           state: rest.count > 1 ? State(rawValue: rest[1]) ?? .loaded : .loaded)
         if let value = option("--appearance", in: rest) {
             demo.appearance = value == "light" ? .aqua : .darkAqua
@@ -55,6 +62,7 @@ struct UIDemo {
         demo.increaseContrast = rest.contains("--increase-contrast")
         demo.showsWarnings = rest.contains("--warnings")
         demo.selectsRealVideo = option("--style", in: rest) == "real"
+        demo.previewStart = option("--start", in: rest).flatMap(Double.init)
         if let value = option("--size", in: rest) {
             let parts = value.split(separator: "x").compactMap { Double($0) }
             if parts.count == 2 { demo.size = CGSize(width: parts[0], height: parts[1]) }
@@ -103,6 +111,10 @@ struct UIDemo {
         if state != .empty {
             await model.open(video)
             if let error = model.inputError { return fail(error) }
+            if let previewStart {
+                model.previewStart = previewStart
+                try? await Task.sleep(for: .seconds(1))  // the stage frame follows
+            }
         }
         switch state {
         case .empty, .loaded:
