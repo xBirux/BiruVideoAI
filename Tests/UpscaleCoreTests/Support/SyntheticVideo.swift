@@ -25,18 +25,21 @@ enum SyntheticVideo {
     ///   - audioLanguages: language code of each audio track (ISO 639-2/T).
     ///   - enabledAudioTrack: if set, only this audio track is enabled.
     ///   - metadata: container metadata items.
+    ///   - undecodableAudioTrack: this audio track is written (passthrough, in a
+    ///     QuickTime file) with an unknown codec ('zzzz') that no decoder reads.
     static func make(width: Int, height: Int, fps: Int, seconds: Int, audioTracks: Int = 0,
                      transform: CGAffineTransform = .identity, onTwos: Bool = false,
                      pcmAudio: Bool = false, pixelAspectRatio: (Int, Int)? = nil,
                      cleanAperture: (Int, Int)? = nil, frameTimes: [CMTime]? = nil,
                      audioLanguages: [String] = [], enabledAudioTrack: Int? = nil,
-                     metadata: [AVMetadataItem] = []) async throws -> URL {
+                     metadata: [AVMetadataItem] = [], undecodableAudioTrack: Int? = nil) async throws -> URL {
+        let quickTime = pcmAudio || undecodableAudioTrack != nil
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("synthetic-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(pcmAudio ? "video.mov" : "video.mp4")
+        let url = dir.appendingPathComponent(quickTime ? "video.mov" : "video.mp4")
 
-        let writer = try AVAssetWriter(outputURL: url, fileType: pcmAudio ? .mov : .mp4)
+        let writer = try AVAssetWriter(outputURL: url, fileType: quickTime ? .mov : .mp4)
         var videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
@@ -81,7 +84,9 @@ enum SyntheticVideo {
             AVEncoderBitRateKey: 96_000,
         ]
         let audio = (0..<audioTracks).map { t in
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            let input = t == undecodableAudioTrack
+                ? AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: fakeFormat)
+                : AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             input.expectsMediaDataInRealTime = false
             if t < audioLanguages.count { input.languageCode = audioLanguages[t] }
             if let enabledAudioTrack { input.marksOutputTrackAsEnabled = t == enabledAudioTrack }
@@ -115,8 +120,10 @@ enum SyntheticVideo {
             }
             for t in 0..<audioTracks where nextAudio[t] < audioFrames && audio[t].isReadyForMoreMediaData {
                 let count = min(chunk, audioFrames - nextAudio[t])
-                let sample = try sineBuffer(frequency: 440 + 220 * Double(t), start: nextAudio[t],
-                                            count: count, format: audioFormat)
+                let sample = t == undecodableAudioTrack
+                    ? try fakeBuffer(start: nextAudio[t], count: count, format: fakeFormat)
+                    : try sineBuffer(frequency: 440 + 220 * Double(t), start: nextAudio[t],
+                                     count: count, format: audioFormat)
                 guard audio[t].append(sample) else { throw writer.error ?? Failure(message: "append audio") }
                 nextAudio[t] += count
                 if nextAudio[t] == audioFrames { audio[t].markAsFinished() }
@@ -156,6 +163,40 @@ enum SyntheticVideo {
             }
         }
         return buffer
+    }
+
+    /// Audio of an unknown codec ('zzzz', 4 bytes per frame): QuickTime stores
+    /// it, but no decoder can read it.
+    private static let fakeFormat: CMAudioFormatDescription = {
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: Double(sampleRate), mFormatID: 0x7A7A_7A7A, mFormatFlags: 0, mBytesPerPacket: 4,
+            mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        let status = CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil,
+                                                    magicCookieSize: 0, magicCookie: nil, extensions: nil,
+                                                    formatDescriptionOut: &format)
+        precondition(status == noErr, "fake audio format \(status)")
+        return format!
+    }()
+
+    /// `count` frames of meaningless 'zzzz' audio starting at sample `start`.
+    private static func fakeBuffer(start: Int, count: Int, format: CMAudioFormatDescription) throws -> CMSampleBuffer {
+        let length = count * 4
+        var block: CMBlockBuffer?
+        var status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: nil, memoryBlock: nil, blockLength: length, blockAllocator: nil,
+            customBlockSource: nil, offsetToData: 0, dataLength: length,
+            flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+        guard status == noErr, let block else { throw Failure(message: "fake block \(status)") }
+        status = CMBlockBufferFillDataBytes(with: 1, blockBuffer: block, offsetIntoDestination: 0, dataLength: length)
+        guard status == noErr else { throw Failure(message: "fake fill \(status)") }
+        var sample: CMSampleBuffer?
+        status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
+            presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(sampleRate)),
+            packetDescriptions: nil, sampleBufferOut: &sample)
+        guard status == noErr, let sample else { throw Failure(message: "fake sample \(status)") }
+        return sample
     }
 
     private static func pcmFormat() throws -> CMAudioFormatDescription {

@@ -83,8 +83,6 @@ public actor VideoPipeline {
     private var isRunning = false
     /// Tests only: re-encode every audio track as if the container rejected it.
     private var audioPassthrough = true
-    /// Tests only: `false` makes every audio track fail to convert.
-    private var audioConversion = true
 
     /// Non-fatal notices from the last `run` (Spanish, for the UI), e.g. an
     /// audio track that could not be converted and was left out.
@@ -108,12 +106,6 @@ public actor VideoPipeline {
 
     /// Tests only: take the AAC re-encode path for every audio track.
     func forceAudioReencode() { audioPassthrough = false }
-
-    /// Tests only: as if no audio track could be decoded for the AAC fallback.
-    func simulateUnconvertibleAudio() {
-        audioPassthrough = false
-        audioConversion = false
-    }
 
     /// `<name>.partial.<ext>` in the destination folder.
     public nonisolated var temporaryURL: URL {
@@ -141,7 +133,7 @@ public actor VideoPipeline {
             let skippedAudio = try await Self.export(
                 input: input, settings: settings, plan: plan, fileType: Self.fileType(for: destination), to: temp,
                 upscaler: upscaler, interpolator: interpolator,
-                audio: AudioOptions(passthrough: audioPassthrough, conversion: audioConversion), progress: progress)
+                audioPassthrough: audioPassthrough, progress: progress)
             try Task.checkCancellation()
             if fm.fileExists(atPath: destination.path(percentEncoded: false)) {
                 _ = try fm.replaceItemAt(destination, withItemAt: temp)
@@ -169,7 +161,7 @@ public actor VideoPipeline {
     /// Returns the number of audio tracks left out (they could not be converted).
     private static func export(input: InputInfo, settings: ExportSettings, plan: OutputPlan, fileType: AVFileType,
                                to url: URL, upscaler injectedUpscaler: (any FrameUpscaler)?,
-                               interpolator injectedInterpolator: (any FrameInterpolator)?, audio: AudioOptions,
+                               interpolator injectedInterpolator: (any FrameInterpolator)?, audioPassthrough: Bool,
                                progress: (ExportProgress) -> Void) async throws -> Int {
         let asset = AVURLAsset(url: input.url)
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
@@ -226,7 +218,8 @@ public actor VideoPipeline {
         var audioJobs: [AudioJob] = []
         var skippedAudio = 0
         for track in audioTracks {
-            if let job = try await AudioJob.make(track: track, asset: asset, writer: writer, options: audio) {
+            if let job = try await AudioJob.make(track: track, asset: asset, writer: writer,
+                                                 passthrough: audioPassthrough) {
                 audioJobs.append(job)
             } else {
                 skippedAudio += 1
@@ -238,9 +231,7 @@ public actor VideoPipeline {
 
         do {
             guard reader.startReading() else { throw PipelineError.reading(describe(reader.error)) }
-            for job in audioJobs where !job.reader.startReading() {
-                throw PipelineError.reading(describe(job.reader.error))
-            }
+            // Audio readers were already started by `AudioJob.make`.
             guard writer.startWriting() else { throw PipelineError.writing(describe(writer.error)) }
             writer.startSession(atSourceTime: .zero)
 
@@ -606,18 +597,10 @@ final class AbortSignal: @unchecked Sendable {
     }
 }
 
-/// Test hooks for the audio path.
-struct AudioOptions: Sendable {
-    /// Copy the compressed samples when the container accepts them.
-    var passthrough = true
-    /// `false` (tests only): as if the AAC fallback could not decode the track.
-    var conversion = true
-}
-
 /// One audio track: its own reader (so tracks never block each other on the
-/// read side) and writer input. Passthrough when the container accepts the
-/// format, otherwise AAC 256 kbps. The track's language and enabled state are
-/// carried to the output.
+/// read side, already reading) and writer input. Passthrough when the container
+/// accepts the format, otherwise AAC 256 kbps. The track's language and enabled
+/// state are carried to the output.
 struct AudioJob {
     let reader: AVAssetReader
     let output: AVAssetReaderTrackOutput
@@ -625,17 +608,24 @@ struct AudioJob {
     /// The source track is enabled (plays by default).
     let isEnabled: Bool
 
-    /// `nil` when the track can be neither copied nor converted (left out).
+    /// `nil` when the track can be neither copied nor decoded for the AAC
+    /// fallback: it is left out (the caller warns) instead of failing the export.
     static func make(track: AVAssetTrack, asset: AVAsset, writer: AVAssetWriter,
-                     options: AudioOptions = AudioOptions()) async throws -> AudioJob? {
+                     passthrough: Bool = true) async throws -> AudioJob? {
         let (formats, language, languageTag, isEnabled) = try await track.load(
             .formatDescriptions, .languageCode, .extendedLanguageTag, .isEnabled)
         let hint = formats.first
-        let reader = try AVAssetReader(asset: asset)
 
-        func add(_ output: AVAssetReaderTrackOutput, _ input: AVAssetWriterInput) -> AudioJob {
+        /// Each attempt gets its own reader (a reader can start only once).
+        func attempt(_ output: AVAssetReaderTrackOutput, _ input: AVAssetWriterInput) throws -> AudioJob? {
+            let reader = try AVAssetReader(asset: asset)
+            guard reader.canAdd(output), writer.canAdd(input) else { return nil }
             output.alwaysCopiesSampleData = false
             reader.add(output)
+            // `canAdd` accepts formats with no decoder; starting the reader is
+            // what finds them (-11800 'fmt?'). Do it before the writer gets an
+            // input that could never be fed.
+            guard reader.startReading() else { return nil }
             input.expectsMediaDataInRealTime = false
             if let language { input.languageCode = language }
             if let languageTag { input.extendedLanguageTag = languageTag }
@@ -643,12 +633,10 @@ struct AudioJob {
             return AudioJob(reader: reader, output: output, input: input, isEnabled: isEnabled)
         }
 
-        if options.passthrough, let hint {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint)
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            if writer.canAdd(input), reader.canAdd(output) {
-                return add(output, input)
-            }
+        if passthrough, let hint,
+           let job = try attempt(AVAssetReaderTrackOutput(track: track, outputSettings: nil),
+                                 AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint)) {
+            return job
         }
 
         // The container rejects the format: decode to PCM and encode AAC.
@@ -669,9 +657,7 @@ struct AudioJob {
             AVNumberOfChannelsKey: channels,
             AVEncoderBitRateKey: bitrate,
         ])
-        // The reader cannot decode it (or the writer cannot take AAC): leave it out.
-        guard options.conversion, reader.canAdd(output), writer.canAdd(input) else { return nil }
-        return add(output, input)
+        return try attempt(output, input)
     }
 
     /// Puts several audio tracks in one alternate group so players play one at

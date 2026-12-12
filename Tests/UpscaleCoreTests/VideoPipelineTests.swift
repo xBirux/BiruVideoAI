@@ -174,19 +174,24 @@ private func cleanUp(_ source: URL) {
         #expect(tracks.map(\.enabled) == [false, true])
     }
 
-    @Test func unconvertibleAudioTrackIsSkippedWithWarning() async throws {
-        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2)
+    @Test func undecodableAudioTrackIsSkippedWithWarning() async throws {
+        // Track 1 has an unknown codec: MP4 refuses it as passthrough, and the
+        // AAC fallback's reader accepts the output but fails to start (-11800 'fmt?').
+        let source = try await SyntheticVideo.make(width: 320, height: 180, fps: 24, seconds: 1, audioTracks: 2,
+                                                   audioLanguages: ["jpn", "eng"], undecodableAudioTrack: 1)
         defer { cleanUp(source) }
         let info = try await InputInspector.inspect(source)
+        #expect(info.audioTrackCount == 2)
         let destination = source.deletingLastPathComponent().appendingPathComponent("out.mp4")
         let pipeline = VideoPipeline(input: info, settings: settings(frameRate: .original), destination: destination,
                                      upscaler: NearestX2Upscaler())
-        await pipeline.simulateUnconvertibleAudio()
         let facts = try await OutputFacts(try await pipeline.run { _ in })
+        #expect(facts.width == 640 && facts.height == 360)
         #expect(facts.videoFrames == 24)
-        #expect(facts.audioTracks == 0)
-        #expect(await pipeline.warnings == ["Se omitieron 2 pistas de audio que no se pudieron convertir."])
-        #expect(VideoPipeline.skippedAudioWarning == "Se omitió una pista de audio que no se pudo convertir.")
+        #expect(facts.audioTracks == 1)
+        #expect(abs(try #require(facts.audioDurations.first) - 1) < 0.05)
+        #expect(try await audioTrackFacts(destination).map(\.language) == ["jpn"])
+        #expect(await pipeline.warnings == ["Se omitió una pista de audio que no se pudo convertir."])
     }
 
     @Test(arguments: [("mp4", "mp4"), ("mp4", "mov"), ("mov", "mp4")])
