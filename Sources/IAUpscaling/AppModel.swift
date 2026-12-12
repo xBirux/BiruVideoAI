@@ -25,6 +25,7 @@ final class AppModel {
 
     var settings = ExportSettings.appDefaults {
         didSet {
+            if settings.model != oldValue.model { settings.applyModelDefaults(previous: oldValue.model) }
             if settings.model != oldValue.model || settings.scale != oldValue.scale { discardAfter() }
         }
     }
@@ -62,9 +63,13 @@ final class AppModel {
     private(set) var progress: ExportProgress?
     private(set) var isExporting = false
     private(set) var exportedURL: URL?
+    /// Non-fatal notices of the last successful export (e.g. a skipped audio track).
+    private(set) var exportWarnings: [String] = []
     private(set) var exportError: String?
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     @ObservationIgnored private var exportID: UUID?
+    /// Keeps the Mac awake (and the app out of App Nap) while exporting.
+    @ObservationIgnored private var exportActivity: (any NSObjectProtocol)?
 
     var canExport: Bool {
         guard input != nil, !isExporting, case .success = plan else { return false }
@@ -116,6 +121,7 @@ final class AppModel {
         previewError = nil
         progress = nil
         exportedURL = nil
+        exportWarnings = []
         exportError = nil
     }
 
@@ -200,7 +206,10 @@ final class AppModel {
         isExporting = true
         progress = ExportProgress(fraction: 0, framesPerSecond: 0, remaining: nil)
         exportedURL = nil
+        exportWarnings = []
         exportError = nil
+        exportActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Exportando vídeo")
 
         Task { await Notifier.requestAuthorization() }
         exportTask = Task {
@@ -214,6 +223,7 @@ final class AppModel {
                 }
                 finishExport()
                 exportedURL = url
+                exportWarnings = await pipeline.warnings
                 await Notifier.postExportFinished(url)
             } catch is CancellationError {
                 finishExport()
@@ -233,7 +243,10 @@ final class AppModel {
         await exportTask?.value
     }
 
+    /// Every end of an export (success, error, cancel) comes through here.
     private func finishExport() {
+        if let exportActivity { ProcessInfo.processInfo.endActivity(exportActivity) }
+        exportActivity = nil
         exportID = nil
         exportTask = nil
         isExporting = false

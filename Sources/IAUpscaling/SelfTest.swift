@@ -53,8 +53,9 @@ enum SelfTest {
             print("plan: \(DisplayFormat.planLine(try finalSettings.plan(for: info), transform: info.transform))")
             let clock = ContinuousClock()
             let start = clock.now
-            let url = try await VideoPipeline(input: info, settings: finalSettings, destination: output)
-                .run { print("progreso: \(DisplayFormat.progressLine($0))") }
+            let pipeline = VideoPipeline(input: info, settings: finalSettings, destination: output)
+            let url = try await pipeline.run { print("progreso: \(DisplayFormat.progressLine($0))") }
+            for warning in await pipeline.warnings { print("aviso: \(warning)") }
             print("terminado en \(clock.now - start): \(url.path(percentEncoded: false))")
         }
     }

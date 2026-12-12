@@ -85,6 +85,24 @@ import Testing
         #expect(square.pixelAspectRatio == nil && square.displayWidth == 640)
     }
 
+    @Test func dedupeDefaultsFollowModelFamily() {
+        #expect(UpscaleModel.anime.defaultDedupe)
+        #expect(!UpscaleModel.generalLow.defaultDedupe && !UpscaleModel.generalMedium.defaultDedupe
+            && !UpscaleModel.generalHigh.defaultDedupe)
+        var s = Self.settings()  // anime, dedupe on
+        s.model = .generalMedium
+        s.applyModelDefaults(previous: .anime)
+        #expect(!s.dedupe)  // Vídeo real: off
+        s.dedupe = true  // the user turns it back on…
+        s.model = .generalHigh
+        s.applyModelDefaults(previous: .generalMedium)
+        #expect(s.dedupe)  // …and a denoise change keeps it
+        s.model = .anime
+        s.dedupe = false
+        s.applyModelDefaults(previous: .generalHigh)
+        #expect(s.dedupe)  // back to Anime: on
+    }
+
     @Test func frameRateNotHigher() throws {
         #expect(throws: PlanError.frameRateNotHigher) {
             try Self.settings(fps: .fps60).plan(for: Self.input(640, 360, fps: 60))

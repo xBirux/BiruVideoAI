@@ -25,10 +25,17 @@ struct ExportBar: View {
                 Button("Cancelar") { model.cancel() }
                     .keyboardShortcut(.cancelAction)
             } else if let url = model.exportedURL {
-                Label("Exportado: \(url.lastPathComponent)", systemImage: "checkmark.circle.fill")
-                    .symbolRenderingMode(.multicolor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Exportado: \(url.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                        .symbolRenderingMode(.multicolor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    ForEach(model.exportWarnings, id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.callout)
+                    }
+                }
                 Spacer()
                 Button("Mostrar en Finder") { Panels.revealInFinder(url) }
             } else if let error = model.exportError {

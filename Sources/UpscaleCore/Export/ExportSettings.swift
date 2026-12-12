@@ -73,8 +73,21 @@ public struct OutputPlan: Equatable, Sendable {
     }
 }
 
+extension UpscaleModel {
+    /// Repeat detection is meant for drawn animation (held drawings); for live
+    /// action it would mostly drop subtle real motion, so it starts off there.
+    public var defaultDedupe: Bool { self == .anime }
+}
+
 extension ExportSettings {
     static let audioBitrate = 256_000
+
+    /// Call after `model` changed from `previous`: switching between Anime and
+    /// Vídeo real resets `dedupe` to the new model's default (the user can
+    /// still change it afterwards); changing the denoise level keeps it.
+    public mutating func applyModelDefaults(previous: UpscaleModel) {
+        if model.defaultDedupe != previous.defaultDedupe { dedupe = model.defaultDedupe }
+    }
 
     /// Bits per pixel per frame for HEVC; H.264 uses 1.5×.
     var bitsPerPixel: Double {

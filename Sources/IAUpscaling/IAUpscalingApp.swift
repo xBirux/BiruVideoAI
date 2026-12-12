@@ -55,6 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Task { await model.open(url) }
     }
 
+    /// Closing the only window quits, through the confirmation below when an
+    /// export is running.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
     /// Quitting mid-export cancels it first, so no `.partial` file is left behind.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.isExporting else { return .terminateNow }
