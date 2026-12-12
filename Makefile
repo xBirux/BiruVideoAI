@@ -1,4 +1,4 @@
-.PHONY: build test models
+.PHONY: build test models app
 
 build:
 	swift build
@@ -10,3 +10,6 @@ models:
 	[ -x tools/.venv/bin/python ] || uv venv tools/.venv --python 3.11
 	uv pip install --python tools/.venv/bin/python -r tools/requirements.txt
 	tools/.venv/bin/python tools/convert_models.py
+
+app:
+	scripts/make_app.sh

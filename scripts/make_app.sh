@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Assembles build/IAUpscaling.app (release build, compiled models, ad-hoc signed).
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+APP="build/IAUpscaling.app"
+
+swift build -c release
+BIN_DIR="$(swift build -c release --show-bin-path)"
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Models"
+
+cp "$BIN_DIR/IAUpscaling" "$APP/Contents/MacOS/IAUpscaling"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
+
+for pkg in Models/*.mlpackage; do
+    xcrun coremlcompiler compile "$pkg" "$APP/Contents/Resources/Models/"
+done
+
+codesign --force --sign - --deep "$APP"
+codesign --verify --deep --strict "$APP"
+
+echo "$(pwd)/$APP"
