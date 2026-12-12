@@ -6,13 +6,11 @@ import UpscaleCore
 /// backdrop, with the render's progress and any error floating on top.
 struct StageView: View {
     let model: AppModel
-    var initialSplit: CGFloat = 0.5
 
     var body: some View {
         ZStack {
             if let input = model.input, case let .ready(clipURL, range) = model.previewState {
-                ComparePlayerView(source: input.url, sourceRange: range, processed: clipURL,
-                                  initialSplit: initialSplit)
+                ComparePlayerView(source: input.url, sourceRange: range, processed: clipURL)
                     .transition(.opacity)
             } else {
                 still
@@ -36,7 +34,9 @@ struct StageView: View {
                         .shadow(color: .black.opacity(0.55), radius: 24, y: 10)
                         .position(x: rect.midX, y: rect.midY)
                         .accessibilityLabel("Fotograma original en el inicio de la vista previa")
-                    if model.previewState == .idle, !model.isExporting, model.canRenderPreview {
+                    // Not under the export result card (bottom right of the stage).
+                    if model.previewState == .idle, model.canStartPreview,
+                       model.exportedURL == nil, model.exportError == nil {
                         hint
                             .position(x: rect.midX, y: rect.maxY - 34)
                     }
@@ -64,7 +64,7 @@ struct StageView: View {
 
     /// A friendly nudge towards the next step.
     private var hint: some View {
-        Label("Pulsa «Vista previa» para ver \(DisplayFormat.fps(model.previewDuration.rounded())) s con IA y compararlos",
+        Label("Pulsa «Vista previa» para ver \(AppFormat.seconds(model.previewDuration)) con IA y compararlos",
               systemImage: "wand.and.sparkles")
             .font(.callout)
             .padding(.horizontal, 14)
@@ -82,7 +82,7 @@ struct StageView: View {
                 notice(message, systemImage: "exclamationmark.triangle.fill", tint: .orange)
                 Button("Reintentar") { model.renderPreview() }
                     .buttonStyle(.glass)
-                    .disabled(!model.canRenderPreview)
+                    .disabled(!model.canStartPreview)
                     .accessibilityLabel("Reintentar la vista previa")
             }
         default:
@@ -128,7 +128,7 @@ private struct RenderingCard: View {
             VStack(spacing: 4) {
                 Text("Preparando la vista previa")
                     .font(.headline)
-                Text("Procesando \(DisplayFormat.fps(duration.rounded())) s con los ajustes elegidos…")
+                Text("Procesando \(AppFormat.seconds(duration)) con los ajustes elegidos…")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

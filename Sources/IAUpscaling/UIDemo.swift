@@ -17,7 +17,10 @@ import UpscaleCore
 ///
 /// Options (all process-local): `--appearance light|dark`,
 /// `--reduce-transparency`, `--increase-contrast` (SwiftUI environment
-/// overrides), `--size WxH` (window content size, default 1240×800).
+/// overrides), `--size WxH` (window content size, default 1240×800);
+/// for `done`, `--warnings` (shows a sample export warning) and
+/// `--style real` (selects Vídeo real once the export has finished).
+// Ships in release builds on purpose (`make app` is what gets captured); inert without `--ui-demo`.
 struct UIDemo {
     enum State: String, CaseIterable {
         case empty, loaded, rendering, ready, exporting, done
@@ -29,6 +32,8 @@ struct UIDemo {
     var reduceTransparency = false
     var increaseContrast = false
     var size = CGSize(width: 1240, height: 800)
+    var showsWarnings = false
+    var selectsRealVideo = false
 
     /// Fraction of the frames processed before `rendering` / `exporting` stall.
     static let stallFraction = 0.42
@@ -46,6 +51,8 @@ struct UIDemo {
         }
         demo.reduceTransparency = rest.contains("--reduce-transparency")
         demo.increaseContrast = rest.contains("--increase-contrast")
+        demo.showsWarnings = rest.contains("--warnings")
+        demo.selectsRealVideo = option("--style", in: rest) == "real"
         if let value = option("--size", in: rest) {
             let parts = value.split(separator: "x").compactMap { Double($0) }
             if parts.count == 2 { demo.size = CGSize(width: parts[0], height: parts[1]) }
@@ -118,6 +125,9 @@ struct UIDemo {
             } else {
                 await wait { !model.isExporting }
                 if let error = model.exportError { return fail(error) }
+                // The pipeline's own wording for a skipped audio track.
+                if showsWarnings { model.exportWarnings = ["Se omitió una pista de audio que no se pudo convertir."] }
+                if selectsRealVideo { model.settings.model = .generalMedium }
             }
         }
         // Long states give other apps time to take the focus back.

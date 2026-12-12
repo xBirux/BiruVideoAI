@@ -80,9 +80,10 @@ struct InspectorPanel: View {
                 }
                 if ModelFamily(model.settings.model) == .real {
                     HStack {
-                        Text("Reducción de ruido")
+                        Text("Reducir ruido")
                             .font(.callout)
-                        Spacer()
+                            .fixedSize()
+                        Spacer(minLength: 8)
                         Picker("Reducción de ruido", selection: $model.settings.model) {
                             Text("Baja").tag(UpscaleModel.generalLow)
                             Text("Media").tag(UpscaleModel.generalMedium)

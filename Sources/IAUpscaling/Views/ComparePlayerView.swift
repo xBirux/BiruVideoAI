@@ -10,16 +10,14 @@ struct ComparePlayerView: View {
     let source: URL
     let sourceRange: CMTimeRange
     let processed: URL
-    /// Initial curtain position (`--ui-demo` pins it).
-    var initialSplit: CGFloat = 0.5
 
     @State private var playback: ComparePlayback?
     /// Curtain position across the picture, 0…1.
-    @State private var split: CGFloat?
+    @State private var split: CGFloat = 0.5
+    /// The window this view is in, and whether it is full screen.
+    @State private var host = HostWindow()
     @State private var isFullScreen = false
     @FocusState private var curtainFocused: Bool
-
-    private var currentSplit: CGFloat { split ?? initialSplit }
 
     var body: some View {
         GeometryReader { geo in
@@ -35,7 +33,7 @@ struct ComparePlayerView: View {
                         .position(x: rect.midX, y: rect.midY)
                 }
                 if let playback {
-                    CompareLayers(playback: playback, split: currentSplit)
+                    CompareLayers(playback: playback, split: split)
                 }
                 if rect.width > 0 {
                     curtain(in: rect)
@@ -82,16 +80,20 @@ struct ComparePlayerView: View {
             playback?.stop()
             playback = nil
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
-            isFullScreen = true
+        .background(WindowReader { window in
+            host.window = window
+            isFullScreen = window?.styleMask.contains(.fullScreen) ?? false
+        })
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if let window = host.window, note.object as? NSWindow === window { isFullScreen = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
-            isFullScreen = false
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if let window = host.window, note.object as? NSWindow === window { isFullScreen = false }
         }
     }
 
     private func curtain(in rect: CGRect) -> some View {
-        let x = rect.minX + currentSplit * rect.width
+        let x = rect.minX + split * rect.width
         return ZStack {
             Rectangle()
                 .fill(.white)
@@ -113,7 +115,7 @@ struct ComparePlayerView: View {
         .onKeyPress(.rightArrow) { move(by: 0.02) }
         .accessibilityElement()
         .accessibilityLabel("Cortina de comparación")
-        .accessibilityValue("\(Int((currentSplit * 100).rounded())) % original")
+        .accessibilityValue("\(Int((split * 100).rounded())) % original")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: _ = move(by: 0.05)
@@ -124,7 +126,7 @@ struct ComparePlayerView: View {
     }
 
     private func move(by delta: CGFloat) -> KeyPress.Result {
-        split = min(max(currentSplit + delta, 0), 1)
+        split = min(max(split + delta, 0), 1)
         return .handled
     }
 
@@ -146,7 +148,7 @@ struct ComparePlayerView: View {
                 .accessibilityLabel(isPlaying ? "Pausar" : "Reproducir")
 
                 Button {
-                    (NSApp.keyWindow ?? NSApp.mainWindow)?.toggleFullScreen(nil)
+                    host.window?.toggleFullScreen(nil)
                 } label: {
                     Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left"
                                                    : "arrow.up.left.and.arrow.down.right")
@@ -168,6 +170,42 @@ struct ComparePlayerView: View {
             .padding(.vertical, 6)
             .glassEffect(.regular, in: Capsule())
             .accessibilityHidden(true)
+    }
+}
+
+/// Holds the hosting window weakly (set by `WindowReader`).
+@MainActor
+final class HostWindow {
+    weak var window: NSWindow?
+}
+
+/// Reports the window its (invisible) view is placed in, and changes of it.
+struct WindowReader: NSViewRepresentable {
+    let onChange: @MainActor (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {
+        view.onChange = onChange
+    }
+
+    final class ReaderView: NSView {
+        var onChange: (@MainActor (NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Not during SwiftUI's update pass: the callback sets state.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.onChange?(self.window)
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

@@ -116,8 +116,9 @@ final class AppModel {
     private(set) var progress: ExportProgress?
     private(set) var isExporting = false
     private(set) var exportedURL: URL?
-    /// Non-fatal notices of the last successful export (e.g. a skipped audio track).
-    private(set) var exportWarnings: [String] = []
+    /// Non-fatal notices of the last successful export (e.g. a skipped audio
+    /// track). Set by the export; `--ui-demo` also sets it for its captures.
+    var exportWarnings: [String] = []
     private(set) var exportError: String?
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     @ObservationIgnored private var exportID: UUID?

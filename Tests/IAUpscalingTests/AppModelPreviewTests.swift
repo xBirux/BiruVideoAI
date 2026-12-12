@@ -218,6 +218,23 @@ import UpscaleCore
         #expect(model.previewFiles.contents().isEmpty)
     }
 
+    /// ⌘R and the button start a preview only from idle or failed: a ready
+    /// comparison is closed explicitly first.
+    @Test func startingAPreviewIsOfferedOnlyWhenNoneIsOpen() async throws {
+        let model = model()
+        #expect(!model.canStartPreview)  // no input
+        await model.open(try await TestClip.make(seconds: 4))
+        #expect(model.canStartPreview)
+        #expect(model.previewTitle == "Vista previa (4 s)")
+        model.renderPreview()
+        #expect(!model.canStartPreview)  // rendering
+        try await waitForEnd(of: model)
+        #expect(model.previewState.isReady)
+        #expect(!model.canStartPreview)  // ready
+        model.cancelPreview()
+        #expect(model.canStartPreview)
+    }
+
     @Test func aPlanErrorBlocksThePreview() async throws {
         let model = model()
         await model.open(try await TestClip.make(fps: 60, seconds: 1))

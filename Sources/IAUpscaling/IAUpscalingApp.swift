@@ -36,9 +36,9 @@ struct IAUpscalingApp: App {
                 Button("Abrir…") { appDelegate.model.chooseAndOpen() }
                     .keyboardShortcut("o")
                     .disabled(appDelegate.model.isExporting)
-                Button("Vista previa (20 s)") { appDelegate.model.renderPreview() }
+                Button(appDelegate.model.previewTitle) { appDelegate.model.renderPreview() }
                     .keyboardShortcut("r")
-                    .disabled(!appDelegate.model.canRenderPreview)
+                    .disabled(!appDelegate.model.canStartPreview)
                 Button("Exportar…") { appDelegate.model.chooseDestinationAndExport() }
                     .keyboardShortcut("e")
                     .disabled(!appDelegate.model.canExport)

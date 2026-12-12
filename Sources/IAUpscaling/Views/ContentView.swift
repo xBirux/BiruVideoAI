@@ -17,8 +17,6 @@ enum Layout {
 /// Without a video, one large glass drop card. The whole window accepts drops.
 struct ContentView: View {
     @Bindable var model: AppModel
-    /// Fixed curtain position for `--ui-demo` captures.
-    var initialSplit: CGFloat = 0.5
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -53,7 +51,11 @@ struct ContentView: View {
             InfoBar(model: model)
             HStack(alignment: .top, spacing: Layout.gap) {
                 VStack(spacing: Layout.gap) {
-                    StageView(model: model, initialSplit: initialSplit)
+                    StageView(model: model)
+                        .overlay(alignment: .bottomTrailing) {
+                            ExportResultCard(model: model)
+                                .padding(Layout.gap)
+                        }
                     TimelineBar(model: model)
                 }
                 VStack(spacing: Layout.gap) {

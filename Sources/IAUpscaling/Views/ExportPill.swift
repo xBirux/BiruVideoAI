@@ -3,34 +3,23 @@ import UpscaleCore
 
 /// Bottom right: "Exportar" (the one prominent action, with the estimated
 /// time once a preview measured it). While exporting it morphs into a glass
-/// pill with progress, time left and "Cancelar"; afterwards a card shows the
-/// result ("Mostrar en Finder" and the warnings) or the error.
+/// pill with progress, time left and "Cancelar". The result of the last
+/// export is `ExportResultCard`, over the stage.
 struct ExportPill: View {
     let model: AppModel
     @Namespace private var glass
 
     var body: some View {
-        VStack(spacing: 12) {
-            if let url = model.exportedURL, !model.isExporting {
-                DoneCard(url: url, warnings: model.exportWarnings) { model.dismissExportResult() }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let error = model.exportError, !model.isExporting {
-                ErrorCard(message: error) { model.dismissExportResult() }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            GlassEffectContainer {
-                if model.isExporting {
-                    progressPill
-                        .glassEffectID("export", in: glass)
-                } else {
-                    exportButton
-                        .glassEffectID("export", in: glass)
-                }
+        GlassEffectContainer {
+            if model.isExporting {
+                progressPill
+                    .glassEffectID("export", in: glass)
+            } else {
+                exportButton
+                    .glassEffectID("export", in: glass)
             }
         }
         .animation(.smooth(duration: 0.35), value: model.isExporting)
-        .animation(.smooth(duration: 0.3), value: model.exportedURL)
-        .animation(.smooth(duration: 0.3), value: model.exportError)
     }
 
     // MARK: Exportar
@@ -75,11 +64,12 @@ struct ExportPill: View {
         return "\(size) · ≈ \(Self.approximate(estimate))"
     }
 
-    /// "40 s", "12 min", "1 h 05 min".
-    static func approximate(_ duration: Duration) -> String {
+    /// "40 s" under a minute (at least 1 s); above it, minutes rounded to the
+    /// nearest: "1 min" (61 s), "2 min" (90 s), "1 h 05 min".
+    nonisolated static func approximate(_ duration: Duration) -> String {
         let seconds = max(Int(duration.components.seconds), 1)
         if seconds < 60 { return "\(seconds) s" }
-        let minutes = Int((Double(seconds) / 60).rounded(.up))
+        let minutes = Int((Double(seconds) / 60).rounded(.toNearestOrAwayFromZero))
         if minutes < 60 { return "\(minutes) min" }
         return String(format: "%d h %02d min", minutes / 60, minutes % 60)
     }
@@ -132,6 +122,27 @@ struct ExportPill: View {
         let speed = progress.framesPerSecond.formatted(.number.precision(.fractionLength(1))
             .locale(Locale(identifier: "es_ES")))
         return remaining.prefix(1).uppercased() + remaining.dropFirst() + " · \(speed) fps"
+    }
+}
+
+/// The last export's result, floating over the bottom right of the stage so
+/// the inspector keeps its layout: "¡Listo!" with "Mostrar en Finder" and the
+/// warnings, or the error. Dismissable; hidden while exporting.
+struct ExportResultCard: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            if let url = model.exportedURL, !model.isExporting {
+                DoneCard(url: url, warnings: model.exportWarnings) { model.dismissExportResult() }
+            } else if let error = model.exportError, !model.isExporting {
+                ErrorCard(message: error) { model.dismissExportResult() }
+            }
+        }
+        .frame(maxWidth: 380)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .animation(.smooth(duration: 0.3), value: model.exportedURL)
+        .animation(.smooth(duration: 0.3), value: model.exportError)
     }
 }
 

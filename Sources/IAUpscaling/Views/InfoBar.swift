@@ -2,7 +2,8 @@ import SwiftUI
 import UpscaleCore
 
 /// Top glass bar: the file name, chips for its resolution, fps, duration and
-/// audio, warning chips (interlaced, HDR, MKV) and "Cambiar".
+/// audio, warning chips (interlaced, HDR) and "Cambiar". MKV never gets here:
+/// macOS cannot open it, and the empty card shows the remux message.
 struct InfoBar: View {
     let model: AppModel
 
@@ -71,11 +72,6 @@ struct InfoBar: View {
             if input.isHDR {
                 Chip(text: "HDR → SDR", systemImage: "exclamationmark.triangle.fill", tint: .orange,
                      help: "El vídeo es HDR; se procesará y exportará en SDR.", accessibility: "Aviso")
-            }
-            if input.url.pathExtension.lowercased() == "mkv" {
-                Chip(text: "MKV", systemImage: "exclamationmark.triangle.fill", tint: .orange,
-                     help: "Archivo MKV: se exportará como MP4 y alguna pista podría omitirse.",
-                     accessibility: "Aviso")
             }
         }
     }

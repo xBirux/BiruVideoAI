@@ -76,17 +76,32 @@ struct TimelineBar: View {
                 Button {
                     model.renderPreview()
                 } label: {
-                    Label("Vista previa (\(DisplayFormat.fps(model.previewDuration.rounded())) s)",
-                          systemImage: "play.rectangle.on.rectangle")
+                    Label(model.previewTitle, systemImage: "play.rectangle.on.rectangle")
                         .frame(minWidth: 150)
                 }
-                .disabled(!model.canRenderPreview)
+                .disabled(!model.canStartPreview)
                 .help("Procesa este tramo con los ajustes elegidos para compararlo con el original (⌘R)")
-                .accessibilityLabel("Generar vista previa de \(DisplayFormat.fps(model.previewDuration.rounded())) segundos")
+                .accessibilityLabel("Generar \(model.previewTitle.lowercased())")
             }
         }
         .buttonStyle(.glass)
         .controlSize(.extraLarge)
+    }
+}
+
+extension AppModel {
+    /// "Vista previa (20 s)": the button and the menu item.
+    var previewTitle: String { "Vista previa (\(AppFormat.seconds(previewDuration)))" }
+
+    /// The "Vista previa" action is offered (button and ⌘R): a preview can be
+    /// rendered and none is rendering or open. A ready comparison is closed
+    /// with "Cerrar comparación" first, so ⌘R never discards it silently.
+    var canStartPreview: Bool {
+        guard canRenderPreview else { return false }
+        switch previewState {
+        case .idle, .failed: return true
+        case .rendering, .ready: return false
+        }
     }
 }
 
@@ -151,6 +166,7 @@ struct WindowScrubber: View {
                 .onChanged { value in
                     guard isEnabled, scale > 0 else { return }
                     if dragOrigin == nil {
+                        focused = true  // the arrow keys work right after a click
                         let onWindow = value.startLocation.x >= x && value.startLocation.x <= x + windowWidth
                         // A click on the track centres the window there.
                         dragOrigin = onWindow ? model.previewStart
