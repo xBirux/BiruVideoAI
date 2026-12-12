@@ -2,10 +2,10 @@ import CoreGraphics
 import CoreMedia
 import Foundation
 
-public enum Codec: Equatable, Sendable { case hevc, h264 }
-public enum Quality: Equatable, Sendable { case medium, high, max }
+public enum Codec: Hashable, CaseIterable, Sendable { case hevc, h264 }
+public enum Quality: Hashable, CaseIterable, Sendable { case medium, high, max }
 
-public enum ScaleOption: Int, Equatable, Sendable {
+public enum ScaleOption: Int, Hashable, CaseIterable, Sendable {
     case off = 1, x2 = 2, x4 = 4
 }
 

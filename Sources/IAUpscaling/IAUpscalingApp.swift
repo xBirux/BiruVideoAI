@@ -1,33 +1,80 @@
+import AppKit
 import SwiftUI
 import UpscaleCore
+import UserNotifications
 
 @main
 struct IAUpscalingApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     init() {
-        // Hidden diagnostic: print where each model is resolved from, then exit
-        // before any UI starts.
-        if CommandLine.arguments.contains("--check-models") {
-            Self.checkModels()
+        // Hidden diagnostics: run before any UI starts, then exit.
+        let args = CommandLine.arguments
+        if args.contains("--check-models") {
+            SelfTest.checkModels()
+        }
+        if let i = args.firstIndex(of: "--selftest-export") {
+            SelfTest.export(Array(args[(i + 1)...]))
+        }
+        if let i = args.firstIndex(of: "--selftest-preview") {
+            SelfTest.preview(Array(args[(i + 1)...]))
         }
     }
 
     var body: some Scene {
-        WindowGroup {
-            Text("IAUpscaling")
-                .frame(minWidth: 400, minHeight: 300)
+        Window("IAUpscaling", id: "main") {
+            ContentView(model: appDelegate.model)
         }
-    }
-
-    private static func checkModels() -> Never {
-        var failed = false
-        for model in UpscaleModel.allCases {
-            do {
-                print("\(model.fileName): \(try ModelCatalog.url(for: model).path(percentEncoded: false))")
-            } catch {
-                print("\(model.fileName): ERROR \(error)")
-                failed = true
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 1100, height: 820)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Abrir…") { appDelegate.model.chooseAndOpen() }
+                    .keyboardShortcut("o")
+                    .disabled(appDelegate.model.isExporting)
+                Button("Exportar…") { appDelegate.model.chooseDestinationAndExport() }
+                    .keyboardShortcut("e")
+                    .disabled(!appDelegate.model.canExport)
             }
         }
-        exit(failed ? 1 : 0)
+    }
+}
+
+/// Owns the model so files opened from Finder or the Dock before the window
+/// exists still reach it.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    let model = AppModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if Notifier.isAvailable { UNUserNotificationCenter.current().delegate = self }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        Task { await model.open(url) }
+    }
+
+    /// Quitting mid-export cancels it first, so no `.partial` file is left behind.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.isExporting else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Hay una exportación en curso"
+        alert.informativeText = "Si sales ahora, se cancelará y se descartará el archivo a medias."
+        alert.addButton(withTitle: "Seguir exportando")
+        alert.addButton(withTitle: "Cancelar y salir")
+        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        model.cancel()
+        Task {
+            await model.waitForExport()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// Show the "finished" banner even while the app is in front.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 }

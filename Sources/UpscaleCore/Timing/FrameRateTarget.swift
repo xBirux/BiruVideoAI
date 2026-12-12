@@ -1,7 +1,7 @@
 import CoreMedia
 
 /// Output frame rate chosen by the user.
-public enum FrameRateTarget: Equatable, Sendable {
+public enum FrameRateTarget: Hashable, CaseIterable, Sendable {
     /// Keep the source timing (one output per source frame).
     case original
     /// Twice the source rate.
