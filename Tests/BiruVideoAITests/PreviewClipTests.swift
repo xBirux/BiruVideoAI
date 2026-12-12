@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
-@testable import IAUpscaling
+@testable import BiruVideoAI
 import UpscaleCore
 
 @Suite struct PreviewWindowTests {

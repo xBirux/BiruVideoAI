@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
-@testable import IAUpscaling
+@testable import BiruVideoAI
 @testable import UpscaleCore
 
 /// Small synthetic H.264 clips for the app tests: a white square moving over

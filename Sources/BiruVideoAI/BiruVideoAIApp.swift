@@ -4,7 +4,7 @@ import UpscaleCore
 import UserNotifications
 
 @main
-struct IAUpscalingApp: App {
+struct BiruVideoAIApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {

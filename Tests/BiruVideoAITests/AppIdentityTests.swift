@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import IAUpscaling
+@testable import BiruVideoAI
 
 /// The shipped identity: name, bundle ID, version and temp locations.
 @Suite struct AppIdentityTests {

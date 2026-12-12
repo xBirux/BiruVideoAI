@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
-@testable import IAUpscaling
+@testable import BiruVideoAI
 import UpscaleCore
 
 /// The preview state machine on real (synthetic) files. Settings use scale

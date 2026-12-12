@@ -1,5 +1,5 @@
 import Testing
-@testable import IAUpscaling
+@testable import BiruVideoAI
 
 @Suite struct AppFormatTests {
     @Test func exportEstimateIsSecondsThenNearestMinutes() {

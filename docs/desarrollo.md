@@ -93,7 +93,7 @@ $APP --selftest-preview entrada.mp4 salida.mp4 [--start S] [--seconds 20]
 un estado (`empty`, `loaded`, `rendering`, `ready`, `exporting`, `exporting-ready`, `done`)
 para capturarla con `screencapture -l`. El vídeo va como URL `file://`: con una ruta normal,
 macOS lo trataría como un documento que abrir y no mostraría la ventana. Las opciones están
-documentadas en `Sources/IAUpscaling/UIDemo.swift`.
+documentadas en `Sources/BiruVideoAI/UIDemo.swift`.
 
 ## `upscale-bench`
 
@@ -127,11 +127,11 @@ script la repite; `make readme-images-test` comprueba esos reintentos sin abrir 
 | Ruta | Qué contiene |
 |---|---|
 | `Sources/UpscaleCore/` | Motor: lectura y escritura de vídeo, reescalado por teselas en Core ML, interpolación, deduplicación |
-| `Sources/IAUpscaling/` | La app (SwiftUI) |
+| `Sources/BiruVideoAI/` | La app (SwiftUI) |
 | `Sources/UpscaleBench/` | `upscale-bench` |
 | `Tests/` | Pruebas del motor y de la app |
 | `Models/` | Modelos Core ML (`.mlpackage`) y sus licencias |
 | `Resources/` | `Info.plist`, icono, marca y fondo del DMG |
 | `scripts/` | Construcción de la app y del DMG, imágenes del README |
 | `tools/` | Conversión de modelos y ajustes del DMG |
-| `docs/` | Esta guía, benchmarks, imágenes y documentos de diseño (`docs/superpowers/`) |
+| `docs/` | Esta guía, benchmarks e imágenes del README |

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Assembles build/BiruVideoAI.app (release build, compiled models, ad-hoc signed).
-# The SwiftPM product is still called IAUpscaling; the bundle ships it as BiruVideoAI.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -9,10 +8,10 @@ APP="build/BiruVideoAI.app"
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
 
-rm -rf "$APP" build/IAUpscaling.app
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Models"
 
-cp "$BIN_DIR/IAUpscaling" "$APP/Contents/MacOS/BiruVideoAI"
+cp "$BIN_DIR/BiruVideoAI" "$APP/Contents/MacOS/BiruVideoAI"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import IAUpscaling
+@testable import BiruVideoAI
 
 @Suite struct UIDemoTests {
     /// A file URL keeps AppKit from treating the argument as a document to

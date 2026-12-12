@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
-@testable import IAUpscaling
+@testable import BiruVideoAI
 
 @Suite struct CompareGeometryTests {
     @Test func fitsTheAspectCentred() {
