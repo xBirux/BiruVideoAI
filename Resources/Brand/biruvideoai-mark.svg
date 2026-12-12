@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Flat master of the BiruVideoAI mark (concept B). The app icon itself is Resources/AppIcon.icon. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6C4EE6"/>
+      <stop offset="1" stop-color="#3A22A5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+  <g fill="#E4DAFF">
+    <rect x="318" y="300" width="66" height="66" rx="10"/>
+    <rect x="318" y="479" width="66" height="66" rx="10"/>
+    <rect x="318" y="658" width="66" height="66" rx="10"/>
+  </g>
+  <g fill="#C9B8FC" fill-opacity="0.72">
+    <rect x="226" y="392" width="54" height="54" rx="8"/>
+    <rect x="226" y="578" width="54" height="54" rx="8"/>
+  </g>
+  <rect x="152" y="491" width="42" height="42" rx="7" fill="#C9B8FC" fill-opacity="0.45"/>
+  <path d="M452 318 L452 706 L772 512 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="72" stroke-linejoin="round"/>
+  <path d="M790 170 Q800 250 880 260 Q800 270 790 350 Q780 270 700 260 Q780 250 790 170 Z" fill="#F2C94C"/>
+</svg>

@@ -19,6 +19,16 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 for pkg in Models/*.mlpackage; do
     xcrun coremlcompiler compile "$pkg" "$APP/Contents/Resources/Models/"
 done
+# App icon: Icon Composer package -> Assets.car (Liquid Glass) + AppIcon.icns.
+ICON_PLIST="$(mktemp -t biruvideoai-icon).plist"
+xcrun actool "$(pwd)/Resources/AppIcon.icon" --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
+    --output-partial-info-plist "$ICON_PLIST" >/dev/null
+rm -f "$ICON_PLIST"
+for f in Assets.car AppIcon.icns; do
+    [ -s "$APP/Contents/Resources/$f" ] || { echo "error: actool did not produce $f" >&2; exit 1; }
+done
+
 cp Models/LICENSE-Real-ESRGAN.txt Models/LICENSE-Real-CUGAN.txt "$APP/Contents/Resources/"
 
 codesign --force --sign - --deep "$APP"
