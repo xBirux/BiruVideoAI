@@ -32,10 +32,12 @@ PY="$ROOT/tools/.venv/bin/python"
 [ -d "$APP" ] || { echo "error: no existe $APP; ejecuta primero 'make app'." >&2; exit 1; }
 VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
 SHORT="${VERSION%.0}"
-BASE="$ROOT/build/BiruVideoAI-$SHORT"
+OUT_DIR="${OUT_DIR:-$ROOT/build}"  # tests write elsewhere so they never touch real DMGs
+BASE="$OUT_DIR/BiruVideoAI-$SHORT"
 
 # 1. dmgbuild in the project venv.
 if ! "$PY" -c "import dmgbuild" 2>/dev/null; then
+    command -v uv >/dev/null || { echo "error: falta uv para crear el entorno de Python del DMG (brew install uv)." >&2; exit 1; }
     [ -x "$PY" ] || uv venv "$ROOT/tools/.venv" --python 3.11
     uv pip install --python "$PY" -r "$ROOT/tools/requirements-dmg.txt"
 fi
@@ -96,7 +98,9 @@ done
 iconutil -c icns "$WORK/VolumeIcon.iconset" -o "$WORK/VolumeIcon.icns"
 
 # 5. Leftovers from an earlier run.
-if [ -d "/Volumes/$VOLUME" ]; then hdiutil detach "/Volumes/$VOLUME" -force >/dev/null || true; fi
+if [ -d "/Volumes/$VOLUME" ]; then
+    hdiutil detach "/Volumes/$VOLUME" >/dev/null 2>&1 || diskutil unmount force "/Volumes/$VOLUME" >/dev/null || true
+fi
 
 # 6. Build the DMG (no Finder scripting: dmgbuild writes the window layout itself).
 "$PY" -m dmgbuild -s "$ROOT/tools/dmg_settings.py" \

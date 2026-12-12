@@ -19,11 +19,15 @@ for pkg in Models/*.mlpackage; do
     xcrun coremlcompiler compile "$pkg" "$APP/Contents/Resources/Models/"
 done
 # App icon: Icon Composer package -> Assets.car (Liquid Glass) + AppIcon.icns.
-ICON_PLIST="$(mktemp -t biruvideoai-icon).plist"
-xcrun actool "$(pwd)/Resources/AppIcon.icon" --compile "$APP/Contents/Resources" \
+ICON_TMP="$(mktemp -d -t biruvideoai-icon)"
+trap 'rm -rf "$ICON_TMP"' EXIT
+if ! xcrun actool "$(pwd)/Resources/AppIcon.icon" --compile "$APP/Contents/Resources" \
     --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
-    --output-partial-info-plist "$ICON_PLIST" >/dev/null
-rm -f "$ICON_PLIST"
+    --output-partial-info-plist "$ICON_TMP/partial.plist" > "$ICON_TMP/actool.log" 2>&1; then
+    cat "$ICON_TMP/actool.log" >&2
+    echo "error: actool failed" >&2
+    exit 1
+fi
 for f in Assets.car AppIcon.icns; do
     [ -s "$APP/Contents/Resources/$f" ] || { echo "error: actool did not produce $f" >&2; exit 1; }
 done

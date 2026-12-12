@@ -52,19 +52,20 @@ fondo e icono de volumen propios (`scripts/make_dmg.sh`, `tools/dmg_settings.py`
   xcrun notarytool store-credentials BiruVideoAI
   ```
 
-El nombre del DMG dice qué es, para no repartir uno equivocado:
+El nombre del DMG lleva la versión de `Resources/Info.plist` (con 1.0.1, `BiruVideoAI-1.0.1.dmg`) y dice qué es, para no repartir uno equivocado:
 
 | Archivo | Qué es |
 |---|---|
-| `BiruVideoAI-1.0.dmg` | Notarizado: listo para dárselo a cualquiera |
-| `BiruVideoAI-1.0-sin-notarizar.dmg` | Firmado con Developer ID, sin notarizar |
-| `BiruVideoAI-1.0-solo-este-Mac.dmg` | Firma local: solo para este Mac |
+| `BiruVideoAI-<versión>.dmg` | Notarizado: listo para dárselo a cualquiera |
+| `BiruVideoAI-<versión>-sin-notarizar.dmg` | Firmado con Developer ID, sin notarizar |
+| `BiruVideoAI-<versión>-solo-este-Mac.dmg` | Firma local: solo para este Mac |
 
 Si Apple rechaza la notarización, `make dmg` muestra su registro y termina con error.
 Con varios certificados, `DEVELOPER_ID=<hash o nombre> make dmg` elige uno.
 `make dmg-test` prueba todos estos casos sin firmar nada de verdad.
 
-Para publicar una versión: sube `CFBundleShortVersionString` en `Resources/Info.plist`,
+Para publicar una versión: sube `CFBundleShortVersionString` y `CFBundleVersion` en `Resources/Info.plist`
+(y en `Tests/BiruVideoAITests/AppIdentityTests.swift`),
 ejecuta `make dmg` y crea una Release en GitHub con el DMG notarizado.
 
 ## Otros objetivos de `make`
@@ -77,6 +78,11 @@ make models   # opcional: regenera Models/*.mlpackage desde los pesos originales
 
 Los `.mlpackage` ya están en el repositorio; `make models` solo hace falta si cambia
 el script de conversión (necesita `uv`; ver [`tools/README.md`](../tools/README.md)).
+
+La app busca los modelos compilados dentro de su paquete; `BIRU_MODELS_DIR=<carpeta>`
+apunta a otra carpeta con `.mlmodelc`. En las compilaciones de depuración y en las
+pruebas, si no los encuentra, compila los `.mlpackage` del repositorio (en caché en
+`$TMPDIR/BiruVideoAIModels`).
 
 ## Opciones ocultas de la app
 

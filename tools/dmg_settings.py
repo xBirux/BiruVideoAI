@@ -9,7 +9,8 @@ app_name = os.path.basename(app)
 format = "ULFO"            # LZFSE, macOS 10.11+
 filesystem = "HFS+"
 files = [app]
-symlinks = {"Applications": "/Applications"}
+# Named as the background text says ("Arrastra BiruVideoAI a Aplicaciones").
+symlinks = {"Aplicaciones": "/Applications"}
 # No hide_extensions: it sets FinderInfo on the bundle, which fails strict code-signature
 # checks. Finder already hides ".app" by default.
 icon = defines["volume_icon"]  # noqa: F821
@@ -29,5 +30,5 @@ text_size = 13
 arrange_by = None
 icon_locations = {
     app_name: (160, 190),
-    "Applications": (480, 190),
+    "Aplicaciones": (480, 190),
 }

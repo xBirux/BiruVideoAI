@@ -11,6 +11,12 @@ import Testing
         #expect(demo.state == .ready)
     }
 
+    /// Typed by hand, a file URL may carry a raw space; it still names the file.
+    @Test func parsesFileURLWithRawSpaces() throws {
+        let demo = try #require(UIDemo.parse(["app", "--ui-demo", "file:///tmp/a b.mp4"]))
+        #expect(demo.video.path == "/tmp/a b.mp4")
+    }
+
     @Test func parsesPreviewStart() throws {
         let demo = try #require(UIDemo.parse(["app", "--ui-demo", "/tmp/clip.mp4", "ready", "--start", "13.5"]))
         #expect(demo.previewStart == 13.5)

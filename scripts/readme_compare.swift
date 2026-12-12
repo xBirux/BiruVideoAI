@@ -78,7 +78,19 @@ for candidate in candidates {
     print(String(format: "desfase %+d fotogramas: diferencia %.2f%@", candidate.offset, candidate.error,
                  candidate.offset == best.offset ? "  ← elegido" : ""))
 }
+// Same frame → small difference (≈ 1 on 0–255 here); a neighbour in motion is
+// clearly larger. Nothing small means the times do not line up.
+guard best.error <= 6 else {
+    fail(String(format: "ningún fotograma coincide (diferencia mínima %.2f); revisa los tiempos", best.error))
+}
+if let second = candidates.filter({ $0.offset != best.offset }).map(\.error).min(), second < best.error * 1.25 {
+    print("aviso: la escena apenas se mueve; el fotograma elegido no se distingue bien de sus vecinos")
+}
 
+guard crop[0] >= 0, crop[1] >= 0, crop[2] > 0, crop[3] > 0,
+      crop[0] + crop[2] <= Double(source.width), crop[1] + crop[3] <= Double(source.height) else {
+    fail("el recorte \(crop.map { Int($0) }) se sale del fotograma de \(source.width)×\(source.height)")
+}
 let scale = Double(best.image.width) / Double(source.width)
 let sourceSize = CGSize(width: source.width, height: source.height)
 let after = CIImage(cgImage: best.image)

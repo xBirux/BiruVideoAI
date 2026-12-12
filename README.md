@@ -33,14 +33,14 @@ El mismo fotograma, ampliado al doble de la forma habitual y con BiruVideoAI:
 - **Movimiento más fluido.** Genera fotogramas intermedios con la IA de macOS para pasar a ×2, 60 o 120 fps, sin mezclar imágenes en los cambios de plano.
 - **Prueba antes de exportar.** Genera 20 segundos con IA y compáralos con el original con una cortina que puedes arrastrar.
 - **Pensada para anime.** Detecta los fotogramas repetidos (la animación «a doses») para no procesarlos dos veces y para interpolar solo entre dibujos distintos.
-- **Todo en tu Mac.** Nada se sube a internet: el vídeo se procesa en el Neural Engine y el audio se conserva.
+- **Todo en tu Mac.** Nada se sube a internet: el vídeo se procesa en el Neural Engine sin guardar fotogramas temporales en disco, y el audio se copia tal cual (o se convierte a AAC si el formato de salida no lo admite).
 - **Sin complicaciones.** Tres decisiones (estilo, tamaño y fluidez) y un botón de exportar. Lo demás, en *Avanzado*.
 
 ## Instalación
 
 **Requisitos:** un Mac con chip Apple (M1 o posterior) y macOS 26 o posterior.
 
-1. Descarga `BiruVideoAI-1.0.dmg` de la [última versión](https://github.com/xBirux/BiruVideoAI/releases/latest).
+1. Descarga el archivo `.dmg` de la [última versión](https://github.com/xBirux/BiruVideoAI/releases/latest).
 2. Ábrelo y arrastra **BiruVideoAI** a **Aplicaciones**.
 
 La app está firmada y notarizada por Apple, así que se abre sin avisos de seguridad.
@@ -49,7 +49,7 @@ La app está firmada y notarizada por Apple, así que se abre sin avisos de segu
 
 ### 1. Abre un vídeo
 
-Arrástralo a la ventana o pulsa **Elegir vídeo…** (⌘O). Arriba verás su resolución, fotogramas por segundo, duración y si tiene audio. A la derecha eliges el **Estilo**, el **Tamaño** y la **Fluidez**; junto a cada uno aparece el resultado (por ejemplo, 1708×960 o 24 fps).
+Arrástralo a la ventana o pulsa **Elegir vídeo…** (⌘O). Arriba verás su resolución, fotogramas por segundo, duración y si tiene audio. A la derecha eliges el **Estilo**, el **Tamaño** y la **Fluidez**; junto a cada uno aparece el resultado (por ejemplo, 1708×960 o 24 fps), y las opciones de fluidez que no subirían los fps del vídeo aparecen desactivadas. El botón **Exportar** indica el tamaño aproximado del archivo.
 
 <img src="docs/images/paso-1-abrir.png" width="880" alt="Vídeo abierto, con los ajustes de estilo, tamaño y fluidez">
 

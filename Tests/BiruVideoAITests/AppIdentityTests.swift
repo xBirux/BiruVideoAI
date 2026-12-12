@@ -19,8 +19,8 @@ import Testing
         #expect(info["CFBundleName"] as? String == "BiruVideoAI")
         #expect(info["CFBundleDisplayName"] as? String == "BiruVideoAI")
         #expect(info["CFBundleExecutable"] as? String == "BiruVideoAI")
-        #expect(info["CFBundleShortVersionString"] as? String == "1.0.0")
-        #expect(info["CFBundleVersion"] as? String == "1")
+        #expect(info["CFBundleShortVersionString"] as? String == "1.0.1")
+        #expect(info["CFBundleVersion"] as? String == "2")
         #expect((info["NSHumanReadableCopyright"] as? String)?.contains("BiruVideoAI") == true)
     }
 

@@ -51,26 +51,26 @@ EOS
 run_case() { # name identities history submit expect_exit expect_dmg expect_text [expect_call]
     local name="$1" d; d="$(mktemp -d -t biru-dmg-test)"
     make_shims "$d" "$2" "$3" "$4"
-    rm -f "$ROOT"/build/BiruVideoAI-1.0*.dmg
-    local out; out="$(PATH="$d:$PATH" "$ROOT/scripts/make_dmg.sh" 2>&1)"; local code=$?
+    mkdir -p "$d/out"
+    local out; out="$(PATH="$d:$PATH" OUT_DIR="$d/out" "$ROOT/scripts/make_dmg.sh" 2>&1)"; local code=$?
     local ok=1
     if [ "$5" = 0 ] && [ $code -ne 0 ]; then ok=0; fi
     if [ "$5" = 1 ] && [ $code -eq 0 ]; then ok=0; fi
-    [ -f "$ROOT/build/$6" ] || ok=0
+    [ -f "$d/out/$6" ] || ok=0
     grep -q -- "$7" <<<"$out" || ok=0
     if [ -n "${8:-}" ]; then grep -q -- "$8" "$d/calls.log" || ok=0; fi
     if [ $ok = 1 ]; then echo "PASS $name"; else
-        echo "FAIL $name (exit $code; files: $(cd "$ROOT/build" && ls *.dmg 2>/dev/null | tr "\n" " "))"
+        echo "FAIL $name (exit $code; files: $(cd "$d/out" && ls *.dmg 2>/dev/null | tr "\n" " "))"
         echo "$out" | tail -8 | sed 's/^/    /'; FAILS=$((FAILS + 1)); fi
     rm -rf "$d"
 }
 
-run_case "sin Developer ID → DMG local"        none x        x        0 "BiruVideoAI-1.0-solo-este-Mac.dmg" "solo funcionará en este Mac"
-run_case "notarizado → nombre definitivo"     one  ok       Accepted 0 "BiruVideoAI-1.0.dmg"               "Notarizado: sí"   "codesign .*--sign $HASH_A"
-run_case "notarización rechazada → error"     one  ok       Invalid  1 "BiruVideoAI-1.0-sin-notarizar.dmg" "The binary is not signed"
-run_case "acuerdo pendiente → error visible"  one  agreement x        1 "BiruVideoAI-1.0-sin-notarizar.dmg" "required agreement"
-run_case "sin perfil → aviso, sin notarizar"  one  missing  x        0 "BiruVideoAI-1.0-sin-notarizar.dmg" "store-credentials"
-run_case "dos certificados → firma por hash"  two  missing  x        0 "BiruVideoAI-1.0-sin-notarizar.dmg" "Developer ID"     "codesign .*--sign $HASH_A"
-rm -f "$ROOT"/build/BiruVideoAI-1.0*.dmg
+V="$(plutil -extract CFBundleShortVersionString raw build/BiruVideoAI.app/Contents/Info.plist)"; V="${V%.0}"
+run_case "sin Developer ID → DMG local"        none x        x        0 "BiruVideoAI-$V-solo-este-Mac.dmg" "solo funcionará en este Mac"
+run_case "notarizado → nombre definitivo"     one  ok       Accepted 0 "BiruVideoAI-$V.dmg"               "Notarizado: sí"   "codesign .*--sign $HASH_A"
+run_case "notarización rechazada → error"     one  ok       Invalid  1 "BiruVideoAI-$V-sin-notarizar.dmg" "The binary is not signed"
+run_case "acuerdo pendiente → error visible"  one  agreement x        1 "BiruVideoAI-$V-sin-notarizar.dmg" "required agreement"
+run_case "sin perfil → aviso, sin notarizar"  one  missing  x        0 "BiruVideoAI-$V-sin-notarizar.dmg" "store-credentials"
+run_case "dos certificados → firma por hash"  two  missing  x        0 "BiruVideoAI-$V-sin-notarizar.dmg" "Developer ID"     "codesign .*--sign $HASH_A"
 echo "$FAILS fallo(s)"
 exit $((FAILS > 0))

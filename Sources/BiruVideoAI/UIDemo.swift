@@ -9,7 +9,9 @@ import UpscaleCore
 /// `parse`): opens `video` and puts the
 /// window into `state` by itself, so it can be captured with `screencapture -l`
 /// without driving the UI. When the state is reached it prints
-/// `UIDEMO window=<windowNumber> state=<state>` and keeps running until killed.
+/// `UIDEMO window=<windowNumber> state=<state> pid=<pid> active=<true|false>`
+/// (`active=false`: macOS kept the window inactive, so it draws greyed; capture
+/// again) and keeps running until killed. On failure it prints `UIDEMO error: …`.
 ///
 /// States: `empty`, `loaded` (default), `rendering`, `ready` (curtain at 50 %),
 /// `exporting`, `exporting-ready` (an export over a ready comparison, which
