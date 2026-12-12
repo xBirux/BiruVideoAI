@@ -26,7 +26,10 @@ public final class CoreMLUpscaler: FrameUpscaler, @unchecked Sendable {
     /// ×4 intermediate for `factor == 2`.
     private var fullRes: CVPixelBuffer?
 
-    public convenience init(model: UpscaleModel, outputScale: Int, computeUnits: MLComputeUnits = .all) throws {
+    /// `computeUnits` defaults to CPU + Neural Engine: docs/benchmarks.md shows it is as
+    /// fast as or slightly faster than `.all`, and ~1.7× faster than the GPU.
+    public convenience init(model: UpscaleModel, outputScale: Int,
+                            computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws {
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits
         let mlModel = try MLModel(contentsOf: ModelCatalog.url(for: model), configuration: config)
