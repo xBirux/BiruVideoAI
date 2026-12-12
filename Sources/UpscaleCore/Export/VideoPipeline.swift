@@ -87,7 +87,10 @@ public actor VideoPipeline {
     public let input: InputInfo
     public let settings: ExportSettings
     public let destination: URL
-    /// The source time range to export, clamped to `[0, input.duration]`;
+    /// The source time range exported, exactly as the readers read it: the
+    /// requested range clamped to `[0, input.duration]` and snapped down to
+    /// the video track's timescale (`input.timeScale`). Output time 0 is
+    /// source time `range.start` (seek the original there to compare).
     /// `nil` exports the whole input. An empty range fails `run` with
     /// `PipelineError.emptyRange`.
     public nonisolated let range: CMTimeRange?
@@ -108,10 +111,11 @@ public actor VideoPipeline {
 
     /// `upscaler` / `interpolator` default to the real engines (Core ML model or
     /// passthrough for scale `.off`; Apple ML frame interpolation). `range`
-    /// limits the export to part of the source (clamped to the input).
+    /// limits the export to part of the source (clamped to the input and
+    /// snapped to its timescale; read back the exported window from `range`).
     public init(input: InputInfo, settings: ExportSettings, destination: URL, range: CMTimeRange? = nil,
                 upscaler: (any FrameUpscaler)? = nil, interpolator: (any FrameInterpolator)? = nil) {
-        self.range = range.map { Self.clamp($0, to: input.duration) }
+        self.range = range.map { Self.snap(Self.clamp($0, to: input.duration), to: input.timeScale) }
         self.input = input
         self.settings = settings
         self.destination = destination
@@ -231,14 +235,16 @@ public actor VideoPipeline {
         videoInput.expectsMediaDataInRealTime = false
         videoInput.transform = input.transform
         let sourceTimeScale = try await videoTrack.load(.naturalTimeScale)
-        // The range in the track's timescale, so rebased source PTS stay exact.
-        let window = try range.map { try snap($0, to: sourceTimeScale) }
+        // Already clamped and snapped to the track's timescale (`init`).
+        let window = range
         if let window { reader.timeRange = window }
         // What is exported, from 0: the range, or the whole input.
         let duration = window?.duration ?? input.duration
         // A range that stops before the input's end cuts the last frame there;
         // otherwise the last frame lasts its own duration (as for the whole input).
-        let cutsEnd = window.map { $0.end < input.duration } ?? false
+        // (Compared on the snapped grid: a range clamped to the end does not cut.)
+        let inputEnd = snap(CMTimeRange(start: .zero, duration: input.duration), to: input.timeScale).end
+        let cutsEnd = window.map { $0.end < inputEnd } ?? false
         if let timescale = mediaTimeScale(source: sourceTimeScale, output: scheduler.outputFrameDuration) {
             videoInput.mediaTimeScale = timescale
         }
@@ -469,15 +475,14 @@ public actor VideoPipeline {
 
     // MARK: Helpers
 
-    /// `range` with its start and end in `timescale` (rounded to the nearest
-    /// tick); throws `emptyRange` if nothing is left.
-    static func snap(_ range: CMTimeRange, to timescale: CMTimeScale) throws -> CMTimeRange {
-        guard timescale > 0 else { return range }
-        let start = CMTimeConvertScale(range.start, timescale: timescale, method: .roundHalfAwayFromZero)
-        let end = CMTimeConvertScale(range.end, timescale: timescale, method: .roundHalfAwayFromZero)
-        let snapped = CMTimeRange(start: start, end: end)
-        if isEmpty(snapped) { throw PipelineError.emptyRange }
-        return snapped
+    /// `range` with its start and end rounded down to `timescale` (so a
+    /// clamped end never passes the input's end); unchanged when the
+    /// timescale is unknown (0) or the range is empty. May come out empty.
+    static func snap(_ range: CMTimeRange, to timescale: CMTimeScale) -> CMTimeRange {
+        guard timescale > 0, !isEmpty(range) else { return range }
+        let start = CMTimeConvertScale(range.start, timescale: timescale, method: .roundTowardNegativeInfinity)
+        let end = CMTimeConvertScale(range.end, timescale: timescale, method: .roundTowardNegativeInfinity)
+        return end > start ? CMTimeRange(start: start, end: end) : CMTimeRange(start: start, duration: .zero)
     }
 
     /// A copy of `sample` with every timestamp moved back by `offset` (range

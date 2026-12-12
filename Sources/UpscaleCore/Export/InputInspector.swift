@@ -94,6 +94,9 @@ public struct InputInfo: Equatable, Sendable {
     public let pixelAspectRatio: PixelAspectRatio?
     /// Clean aperture of the source (`nil` when absent).
     public let cleanAperture: CleanAperture?
+    /// The video track's media timescale (0 when unknown). Range exports snap
+    /// their range to it so rebased source times stay exact.
+    public let timeScale: CMTimeScale
 
     public var hasAudio: Bool { audioTrackCount > 0 }
 
@@ -108,7 +111,7 @@ public struct InputInfo: Equatable, Sendable {
     public init(url: URL, width: Int, height: Int, fps: Double, frameDuration: CMTime,
                 duration: CMTime, audioTrackCount: Int, isHDR: Bool, isInterlaced: Bool,
                 transform: CGAffineTransform, pixelAspectRatio: PixelAspectRatio? = nil,
-                cleanAperture: CleanAperture? = nil) {
+                cleanAperture: CleanAperture? = nil, timeScale: CMTimeScale = 0) {
         self.url = url
         self.width = width
         self.height = height
@@ -121,6 +124,7 @@ public struct InputInfo: Equatable, Sendable {
         self.transform = transform
         self.pixelAspectRatio = pixelAspectRatio.flatMap { $0.isSquare ? nil : $0 }
         self.cleanAperture = cleanAperture
+        self.timeScale = max(timeScale, 0)
     }
 
     /// Non-fatal notices for the UI.
@@ -154,6 +158,7 @@ public enum InputInspector {
 
         let (nominal, minDuration, transform, formats, naturalSize) = try await track.load(
             .nominalFrameRate, .minFrameDuration, .preferredTransform, .formatDescriptions, .naturalSize)
+        let timeScale = try await track.load(.naturalTimeScale)
         guard isUsableDuration(duration) else { throw InputError.unreadable }
         guard let format = formats.first else { throw InputError.unreadable }
 
@@ -183,7 +188,7 @@ public enum InputInspector {
                          audioTrackCount: audioTracks.count, isHDR: isHDR, isInterlaced: isInterlaced,
                          transform: transform,
                          pixelAspectRatio: pixelAspectRatio(format, naturalSize: naturalSize),
-                         cleanAperture: cleanAperture(format))
+                         cleanAperture: cleanAperture(format), timeScale: timeScale)
     }
 
     /// A NaN/indefinite or empty duration would trap later in the plan.
