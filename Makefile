@@ -1,10 +1,18 @@
-.PHONY: build test models app dmg dmg-test readme-images readme-images-test
+.PHONY: build test bench models app dmg dmg-test readme-images readme-images-test
+
+# SwiftPM's build cache lives outside the project: the project folder is synced by a
+# cloud drive, which must not upload (or trip over) hundreds of MB of build products.
+export SWIFT_SCRATCH ?= $(HOME)/Library/Caches/BiruVideoAI/swiftpm
 
 build:
-	swift build
+	swift build --scratch-path "$(SWIFT_SCRATCH)"
 
 test:
-	swift test
+	swift test --scratch-path "$(SWIFT_SCRATCH)"
+
+# make bench ARGS="clip.mp4 --model anime --scale 2" (see docs/desarrollo.md)
+bench:
+	swift run -c release --scratch-path "$(SWIFT_SCRATCH)" upscale-bench $(ARGS)
 
 models:
 	[ -x tools/.venv/bin/python ] || uv venv tools/.venv --python 3.11

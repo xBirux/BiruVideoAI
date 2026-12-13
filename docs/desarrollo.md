@@ -70,9 +70,15 @@ ejecuta `make dmg` y crea una Release en GitHub con el DMG notarizado.
 
 ## Otros objetivos de `make`
 
+La caché de compilación de SwiftPM va a `~/Library/Caches/BiruVideoAI/swiftpm`, fuera de
+la carpeta del proyecto, para que un disco en la nube no intente sincronizarla
+(`SWIFT_SCRATCH=<carpeta>` la cambia). Un `swift build` a mano, sin `make`, vuelve a
+crear `.build/` dentro del proyecto.
+
 ```sh
 make test     # pruebas (Swift Testing)
 make build    # compilación de depuración
+make bench ARGS="…"  # upscale-bench en release (ver más abajo)
 make models   # opcional: regenera Models/*.mlpackage desde los pesos originales
 ```
 
@@ -106,8 +112,8 @@ documentadas en `Sources/BiruVideoAI/UIDemo.swift`.
 Mide el rendimiento real de una exportación o genera un clip sintético:
 
 ```sh
-swift run -c release upscale-bench --make-clip clip.mp4 --width 1280 --height 720 --seconds 30 [--on-twos]
-swift run -c release upscale-bench clip.mp4 --model anime --scale 2 --frames double --units ane [--max-seconds 60]
+make bench ARGS="--make-clip clip.mp4 --width 1280 --height 720 --seconds 30 [--on-twos]"
+make bench ARGS="clip.mp4 --model anime --scale 2 --frames double --units ane [--max-seconds 60]"
 ```
 
 `--model`: `anime` (Real-CUGAN), `anime-soft` (AnimeVideo v3), `general-low`,

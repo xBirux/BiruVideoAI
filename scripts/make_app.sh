@@ -5,8 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 APP="build/BiruVideoAI.app"
 
-swift build -c release
-BIN_DIR="$(swift build -c release --show-bin-path)"
+# Build cache outside the (cloud-synced) project folder; `make` sets the same default.
+SWIFT_SCRATCH="${SWIFT_SCRATCH:-$HOME/Library/Caches/BiruVideoAI/swiftpm}"
+swift build -c release --scratch-path "$SWIFT_SCRATCH"
+BIN_DIR="$(swift build -c release --scratch-path "$SWIFT_SCRATCH" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Models"

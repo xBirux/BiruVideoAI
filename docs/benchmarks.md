@@ -1,6 +1,6 @@
 # Benchmarks
 
-Medido con `upscale-bench` (`swift run -c release upscale-bench ...`) en un Apple M4 (16 GB), con los modelos Core ML reales y un clip sintético (formas en movimiento, degradados, rayas tipo texto y ruido fino, H.264) generado con `upscale-bench --make-clip`. Salida HEVC calidad Media, repeticiones/cortes activados. Fecha: 2026-12-12.
+Medido con `upscale-bench` (`make bench ARGS="..."`) en un Apple M4 (16 GB), con los modelos Core ML reales y un clip sintético (formas en movimiento, degradados, rayas tipo texto y ruido fino, H.264) generado con `upscale-bench --make-clip`. Salida HEVC calidad Media, repeticiones/cortes activados. Fecha: 2026-12-12.
 
 "Proyección 24 min" = tiempo para un episodio de 24 min a 24 fps con el mismo rendimiento (fps de fotogramas de origen).
 
